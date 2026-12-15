@@ -1,0 +1,24 @@
+# Swift / Xcode / macOS
+.build/
+.swiftpm/
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+DerivedData/
+dist/
+*.app/
+*.dmg
+*.pkg
+.DS_Store
+
+# Secrets & Local Env
+.env
+.env.local
+*.p12
+*.mobileprovision
+
+# Temporary / Editor
+*.swp
+*~
+.vscode/
+.idea/
