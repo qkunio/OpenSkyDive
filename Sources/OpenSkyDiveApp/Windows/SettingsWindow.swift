@@ -46,5 +46,11 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     public func close() {
         window?.orderOut(nil)
+        // Release SwiftUI SettingsView immediately when hidden so its orb/elapsed timers consume 0% background CPU.
+        window?.contentView = NSView()
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        window?.contentView = NSView()
     }
 }

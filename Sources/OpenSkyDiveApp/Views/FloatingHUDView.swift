@@ -456,7 +456,7 @@ public struct FloatingHUDView: View {
                 if isMicActivelyListening {
                     SkydiveWaveformView(
                         inputAudioLevel: orchestrator.inputAudioLevel,
-                        isActive: true,
+                        isActive: orchestrator.isHUDVisible,
                         tint: waveformTint,
                         barWidth: 2.5,
                         barSpacing: 2.8,
@@ -581,7 +581,8 @@ public struct FloatingHUDView: View {
                         size: DesignTokens.Geometry.compactOrbSize,
                         audioLevel: Double(orchestrator.inputAudioLevel),
                         outputAudioLevel: orchestrator.outputAudioLevel,
-                        bargeInToken: orchestrator.bargeInEventCount
+                        bargeInToken: orchestrator.bargeInEventCount,
+                        isAnimationEnabled: orchestrator.isHUDVisible
                     )
                     .contentShape(Circle())
                 }
@@ -1271,6 +1272,8 @@ public struct FloatingHUDView: View {
         switch action {
         case .openMicSettings:
             orchestrator.openSystemSettings(for: .microphone)
+        case .openAudioSettings:
+            onOpenSettings()
         case .openAccessibilitySettings:
             orchestrator.openSystemSettings(for: .accessibility)
         case .openScreenRecordingSettings:

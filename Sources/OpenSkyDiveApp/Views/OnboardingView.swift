@@ -66,10 +66,15 @@ public struct OnboardingView: View {
                 showKeyInput = true
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            // Instant TCC refresh the moment the user switches back from System Settings.
+            orchestrator.refreshPermissions()
+        }
         .task {
-            // Live 1.0s TCC polling so checkmarks turn vibrant green the instant user toggles System Settings.
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            // Gentle 2.0s TCC polling ONLY while any core permission is still missing; stops automatically once granted.
+            while !Task.isCancelled && !orchestrator.permissions.allCorePermissionsGranted {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard !Task.isCancelled else { break }
                 orchestrator.refreshPermissions()
             }
         }

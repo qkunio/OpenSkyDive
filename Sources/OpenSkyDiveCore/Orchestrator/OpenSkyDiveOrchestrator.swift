@@ -888,7 +888,6 @@ public final class OpenSkyDiveOrchestrator {
             isMicMuted = true
         }
 
-        let vadStartSensitivity = isAECActive ? "START_SENSITIVITY_HIGH" : "START_SENSITIVITY_LOW"
         let config = GeminiLiveSessionConfig(
             mode: mode,
             reasoningTier: modelSpeed,
@@ -896,7 +895,7 @@ public final class OpenSkyDiveOrchestrator {
             responseStyle: responseStyle,
             customInstructions: customInstructions,
             proactiveVideo: proactiveVideo,
-            vadStartSensitivity: vadStartSensitivity,
+            vadStartSensitivity: "START_SENSITIVITY_HIGH",
             vadEndSensitivity: "END_SENSITIVITY_HIGH",
             vadPrefixPaddingMs: 250,
             vadSilenceDurationMs: 750,
@@ -1712,7 +1711,9 @@ public final class OpenSkyDiveOrchestrator {
                 onInputLevel: { [weak self] level in
                     Task<Void, Never> { @MainActor [weak self] in
                         guard let self else { return }
-                        self.inputAudioLevel = level
+                        if abs(self.inputAudioLevel - level) >= 0.005 || (level == 0 && self.inputAudioLevel != 0) {
+                            self.inputAudioLevel = level
+                        }
                         if level > 0.08 {
                             self.recordUserActivity()
                         }
@@ -1720,7 +1721,10 @@ public final class OpenSkyDiveOrchestrator {
                 },
                 onOutputLevel: { [weak self] level in
                     Task<Void, Never> { @MainActor [weak self] in
-                        self?.outputAudioLevel = level
+                        guard let self else { return }
+                        if abs(self.outputAudioLevel - level) >= 0.005 || (level == 0 && self.outputAudioLevel != 0) {
+                            self.outputAudioLevel = level
+                        }
                     }
                 },
                 onPlaybackStateChanged: { [weak self] playing in
@@ -1771,8 +1775,11 @@ public final class OpenSkyDiveOrchestrator {
         isOutputOnlyAudio = status.isOutputOnly
         if let warn = status.warningMessage, !warn.isEmpty {
             surfaceNonFatalNotice(warn, action: status.recoveryAction ?? (status.isOutputOnly ? .openMicSettings : nil))
-        } else if nonFatalNoticeAction == .openMicSettings && status.isCaptureActive {
+        } else if (nonFatalNoticeAction == .openMicSettings || nonFatalNoticeAction == .openAudioSettings) && status.isCaptureActive {
             dismissNonFatalNotice()
+        }
+        Task<Void, Never> { [weak self] in
+            await self?.refreshAudioInputDevices()
         }
     }
 

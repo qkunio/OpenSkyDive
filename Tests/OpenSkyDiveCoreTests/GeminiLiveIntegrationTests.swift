@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import CoreText
 import Foundation
@@ -355,5 +356,186 @@ struct GeminiLiveIntegrationTests {
         }
 
         await client.disconnect(code: .normalClosure, reason: "E2E verified")
+    }
+
+    @Test("End-to-end live Gemini 4 Live PCM16k voice round-trip: 3-channel 48kHz speech -> AudioPCMProcessor -> AVAudioConverter 16kHz -> PCMChunkAccumulator -> GeminiLiveClient -> inputTranscript + spoken 24kHz audio")
+    func liveGemini4VoicePCM16kRoundTrip() async throws {
+        guard let apiKey = ProcessInfo.processInfo.environment["GEMINI_API_KEY"],
+              !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return
+        }
+
+        // 1. Synthesize real Chinese speech via macOS `say` and resample to 48kHz Float32
+        let tempDir = FileManager.default.temporaryDirectory
+        let aiffURL = tempDir.appendingPathComponent("osd_voice_test_\(UUID().uuidString).aiff")
+        let wav48URL = tempDir.appendingPathComponent("osd_voice_test_\(UUID().uuidString)_48k.wav")
+        defer {
+            try? FileManager.default.removeItem(at: aiffURL)
+            try? FileManager.default.removeItem(at: wav48URL)
+        }
+
+        let sayProc = Process()
+        sayProc.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        sayProc.arguments = ["-v", "Tingting", "-o", aiffURL.path, "哈咯，你能听到我说话吗？请回答我。"]
+        try sayProc.run()
+        sayProc.waitUntilExit()
+        if sayProc.terminationStatus != 0 {
+            // Fallback to default system voice if Tingting is not installed
+            let fallbackSay = Process()
+            fallbackSay.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+            fallbackSay.arguments = ["-o", aiffURL.path, "Hello, can you hear me speaking? Please reply briefly."]
+            try fallbackSay.run()
+            fallbackSay.waitUntilExit()
+            #expect(fallbackSay.terminationStatus == 0)
+        }
+
+        let convProc = Process()
+        convProc.executableURL = URL(fileURLWithPath: "/usr/bin/afconvert")
+        convProc.arguments = ["-f", "WAVE", "-d", "LEF32@48000", "-c", "1", aiffURL.path, wav48URL.path]
+        try convProc.run()
+        convProc.waitUntilExit()
+        #expect(convProc.terminationStatus == 0)
+
+        let audioFile = try AVAudioFile(forReading: wav48URL)
+        let total48kFrames = AVAudioFrameCount(audioFile.length)
+        let speech48Mono = try #require(
+            AVAudioPCMBuffer(pcmFormat: audioFile.processingFormat, frameCapacity: total48kFrames)
+        )
+        try audioFile.read(into: speech48Mono)
+        let srcMonoPtr = try #require(speech48Mono.floatChannelData?[0])
+
+        // 2. Pack into realistic 3-channel 48kHz non-interleaved MacBook Air mic buffers (ch0=speech, ch1=0, ch2=0),
+        //    and run the EXACT AudioDuplexService DSP pipeline: AudioPCMProcessor -> AVAudioConverter(16k) -> PCMChunkAccumulator!
+        let layout3Ch = try #require(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 3))
+        let fmt3Ch48 = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, interleaved: false, channelLayout: layout3Ch)
+        let fmtMono48 = try #require(
+            AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)
+        )
+        let target16k = try #require(
+            AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)
+        )
+        let converter = try #require(AVAudioConverter(from: fmtMono48, to: target16k))
+        converter.primeMethod = .none
+
+        var accumulator = PCMChunkAccumulator(chunkBytes: OpenSkyDiveConstants.inputAudioChunkBytes)
+        var uplinkChunks: [Data] = []
+
+        // 300ms leading silence (6 × 50ms chunks)
+        for _ in 0..<6 {
+            uplinkChunks.append(Data(count: OpenSkyDiveConstants.inputAudioChunkBytes))
+        }
+
+        let tapFrames = 1920 // 40ms @ 48kHz
+        var offset = 0
+        while offset < Int(speech48Mono.frameLength) {
+            let count = min(tapFrames, Int(speech48Mono.frameLength) - offset)
+            let hwBuf = try #require(AVAudioPCMBuffer(pcmFormat: fmt3Ch48, frameCapacity: AVAudioFrameCount(count)))
+            hwBuf.frameLength = AVAudioFrameCount(count)
+            memcpy(hwBuf.floatChannelData![0], srcMonoPtr.advanced(by: offset), count * MemoryLayout<Float>.size)
+            memset(hwBuf.floatChannelData![1], 0, count * MemoryLayout<Float>.size)
+            memset(hwBuf.floatChannelData![2], 0, count * MemoryLayout<Float>.size)
+
+            let monoBuf = try #require(AVAudioPCMBuffer(pcmFormat: fmtMono48, frameCapacity: AVAudioFrameCount(count)))
+            let downmix = try #require(AudioPCMProcessor.downmixToMono(from: hwBuf, into: monoBuf))
+            #expect(downmix.rms.isFinite)
+
+            let converted = AudioPCMProcessor.convertMonoFloatToPCM16k(
+                monoBuffer: monoBuf,
+                converter: converter,
+                targetFormat: target16k
+            )
+            #expect(converted.error == nil)
+            uplinkChunks.append(contentsOf: accumulator.append(converted.data))
+            offset += count
+        }
+        if let rem = accumulator.flushRemainder() {
+            uplinkChunks.append(rem)
+        }
+        // 1500ms trailing silence (30 × 50ms chunks) so Gemini server VAD detects end-of-speech cleanly
+        for _ in 0..<30 {
+            uplinkChunks.append(Data(count: OpenSkyDiveConstants.inputAudioChunkBytes))
+        }
+        #expect(uplinkChunks.count > 40)
+
+        // 3. Connect using the exact app default `GeminiLiveSessionConfig(mode: .act)` (all 34 unified tools)
+        let client = GeminiLiveClient()
+        let config = GeminiLiveSessionConfig(
+            mode: .act,
+            reasoningTier: .fastest,
+            voice: .kore,
+            responseStyle: .cardsAndVoice,
+            customInstructions: "Respond briefly in the user's spoken language.",
+            proactiveVideo: false
+        )
+        let stream = try await client.connect(apiKey: apiKey, config: config)
+        defer {
+            Task { await client.disconnect(code: .normalClosure, reason: "Voice E2E finished") }
+        }
+
+        let inbox = LiveEventInbox()
+        let pumpTask = Task {
+            for await event in stream {
+                await inbox.push(event)
+            }
+            await inbox.finish()
+        }
+        defer { pumpTask.cancel() }
+
+        let setupReady = await client.waitForSetupComplete(timeoutSeconds: 12.0)
+        #expect(setupReady, "Expected setupComplete from models/gemini-4-live before voice streaming")
+
+        // 4. Stream the 50ms PCM16k chunks at real-time pace through `GeminiLiveClient.enqueueAudioPCM16k`
+        for chunk in uplinkChunks {
+            await client.enqueueAudioPCM16k(chunk)
+            try await Task.sleep(for: .milliseconds(45))
+        }
+
+        // 5. Collect ASR `inputTranscript` + spoken 24kHz `audioPCM24k` + `outputTranscript`
+        var inputTranscript = ""
+        var outputTranscript = ""
+        var totalOutputAudioBytes = 0
+        var gotTurnComplete = false
+        let deadline = Date().addingTimeInterval(15)
+
+        while Date() < deadline {
+            let remaining = max(0.5, deadline.timeIntervalSinceNow)
+            let maybeEvent: GeminiLiveEvent? = await withTaskGroup(of: GeminiLiveEvent?.self) { group in
+                group.addTask { await inbox.pop() }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(min(remaining, 10.0)))
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
+            guard let ev = maybeEvent else { break }
+            switch ev {
+            case .inputTranscript(let text, _):
+                inputTranscript += text
+            case .outputTranscript(let delta):
+                outputTranscript += delta
+            case .audioPCM24k(let pcm):
+                totalOutputAudioBytes += pcm.count
+            case .turnComplete(let status):
+                if (totalOutputAudioBytes > 0 || !outputTranscript.isEmpty) && (status == nil || status == .idle) {
+                    gotTurnComplete = true
+                }
+            case .disconnected(let code, let reason):
+                Issue.record("Unexpected disconnect during live voice E2E: code=\(String(describing: code)) reason=\(reason ?? "")")
+                gotTurnComplete = true
+            case .error(let msg):
+                Issue.record("Live voice E2E server error: \(msg)")
+            default:
+                break
+            }
+            if gotTurnComplete { break }
+        }
+
+        #expect(!inputTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Expected non-empty ASR inputTranscript from models/gemini-4-live")
+        #expect(totalOutputAudioBytes > 0, "Expected spoken 24kHz PCM audio reply from models/gemini-4-live")
+        #expect(!outputTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Expected non-empty outputTranscript from models/gemini-4-live")
+
+        await client.disconnect(code: .normalClosure, reason: "Voice E2E verified")
     }
 }

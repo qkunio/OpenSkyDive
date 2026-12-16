@@ -206,6 +206,7 @@ public struct SkydiveOrbView: View {
     public let audioLevel: Double
     public let outputAudioLevel: Float
     public let bargeInToken: Int
+    public let isAnimationEnabled: Bool
 
     @State private var bargeInScale: CGFloat = 1.0
     @State private var bargeInRippleProgress: CGFloat = 0.0
@@ -218,16 +219,19 @@ public struct SkydiveOrbView: View {
         size: CGFloat = 44,
         audioLevel: Double = 0,
         outputAudioLevel: Float = 0,
-        bargeInToken: Int = 0
+        bargeInToken: Int = 0,
+        isAnimationEnabled: Bool = true
     ) {
         self.state = state
         self.size = size
         self.audioLevel = min(max(audioLevel, 0), 1)
         self.outputAudioLevel = min(max(outputAudioLevel, 0), 1)
         self.bargeInToken = bargeInToken
+        self.isAnimationEnabled = isAnimationEnabled
     }
 
     private var needsAnimation: Bool {
+        guard isAnimationEnabled else { return false }
         switch state {
         case .idle, .muted, .paused, .yielded:
             return false
@@ -241,7 +245,7 @@ public struct SkydiveOrbView: View {
     }
 
     public var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !needsAnimation)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !needsAnimation)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             orbContent(time: t)
         }
@@ -370,10 +374,21 @@ public struct SkydiveOrbView: View {
                     .opacity(bargeInRippleOpacity)
             }
 
-            // 2. Soft outer atmospheric halo bloom
-            cloudShape
-                .fill(outerHaloColor)
-                .blur(radius: max(2.5, size * 0.14))
+            // 2. Soft outer atmospheric halo bloom (radial gradient — zero CoreImage per-frame Gaussian blur cost)
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            outerHaloColor,
+                            outerHaloColor.opacity(0.36),
+                            .clear
+                        ],
+                        center: .center,
+                        startRadius: size * 0.24,
+                        endRadius: size * 0.68
+                    )
+                )
+                .frame(width: size * 1.36, height: size * 1.36)
                 .scaleEffect(haloScale(outputLevel: outLevel))
 
             // 3. Main 6-puff luminous pearlescent glass cloud body
@@ -431,20 +446,24 @@ public struct SkydiveOrbView: View {
                         .frame(width: size * 0.84, height: size * 0.84)
                 }
 
-                // Signature pearlescent white outer rim melting seamlessly inward (exact `oai_dock.png` / `ms_titlecard.png` look)
+                // Signature pearlescent white outer rim melting seamlessly inward (feathered layered strokes, zero CI blur)
                 cloudShape
                     .stroke(
-                        Color.white.opacity(isDesaturatedQuietState ? 0.62 : 0.94),
-                        lineWidth: max(2.2, size * 0.15)
+                        Color.white.opacity(isDesaturatedQuietState ? 0.20 : 0.34),
+                        lineWidth: max(2.6, size * 0.18)
                     )
-                    .blur(radius: max(1.1, size * 0.055))
 
                 cloudShape
                     .stroke(
-                        Color.white.opacity(isDesaturatedQuietState ? 0.55 : 0.90),
-                        lineWidth: max(1.0, size * 0.048)
+                        Color.white.opacity(isDesaturatedQuietState ? 0.36 : 0.62),
+                        lineWidth: max(1.6, size * 0.105)
                     )
-                    .blur(radius: max(0.3, size * 0.015))
+
+                cloudShape
+                    .stroke(
+                        Color.white.opacity(isDesaturatedQuietState ? 0.56 : 0.90),
+                        lineWidth: max(0.9, size * 0.045)
+                    )
 
                 // Rotating pearlescent rim sheen on `.working`
                 if state == .working {
@@ -453,8 +472,8 @@ public struct SkydiveOrbView: View {
                             AngularGradient(
                                 colors: [
                                     .white.opacity(0.0),
-                                    .white.opacity(0.88),
-                                    DesignTokens.Colors.orbCyanFleck.opacity(0.70),
+                                    .white.opacity(0.84),
+                                    DesignTokens.Colors.orbCyanFleck.opacity(0.65),
                                     .white.opacity(0.0)
                                 ],
                                 center: .center,
@@ -462,7 +481,6 @@ public struct SkydiveOrbView: View {
                             ),
                             lineWidth: max(1.4, size * 0.06)
                         )
-                        .blur(radius: max(0.5, size * 0.02))
                 }
 
                 // Barge-in crisp cyan-white flash overlay
@@ -472,6 +490,7 @@ public struct SkydiveOrbView: View {
                 }
             }
             .clipShape(cloudShape)
+            .drawingGroup()
             .overlay(
                 ZStack {
                     // Crisp cool-silver outer refractive contour hairline
@@ -748,19 +767,24 @@ public struct SkydiveWaveformView: View {
     }
 
     public var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isActive)) { timeline in
+        let totalWidth = barWidth * 4 + barSpacing * 3
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !isActive)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             let level = Double(inputAudioLevel)
 
-            HStack(spacing: barSpacing) {
-                ForEach(0..<4, id: \.self) { idx in
-                    let height = barHeight(for: idx, time: t, level: level)
-                    Capsule(style: .continuous)
-                        .fill(tint)
-                        .frame(width: barWidth, height: height)
+            // Zero-layout SwiftUI Canvas: eliminates 20-30Hz HStack layout invalidation inside Liquid Glass NSPanel.
+            Canvas { context, size in
+                let cornerRadius = barWidth * 0.5
+                for idx in 0..<4 {
+                    let h = barHeight(for: idx, time: t, level: level)
+                    let x = CGFloat(idx) * (barWidth + barSpacing)
+                    let y = (size.height - h) * 0.5
+                    let rect = CGRect(x: x, y: y, width: barWidth, height: h)
+                    let path = Path(roundedRect: rect, cornerRadius: cornerRadius, style: .continuous)
+                    context.fill(path, with: .color(tint))
                 }
             }
-            .frame(height: maxHeight)
+            .frame(width: totalWidth, height: maxHeight)
         }
         .accessibilityHidden(true)
     }

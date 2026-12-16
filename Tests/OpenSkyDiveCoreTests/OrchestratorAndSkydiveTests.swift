@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import Foundation
 import Synchronization
@@ -827,6 +828,141 @@ struct OrchestratorAndSkydiveTests {
         #expect(barge.process(normalizedMicLevel: 0.45, isAECActive: true, isModelSpeaking: true, isMuted: false, uptime: 2.20) == false)
         // After cooldown expires, burst triggers in a single frame
         #expect(barge.process(normalizedMicLevel: 0.35, isAECActive: true, isModelSpeaking: true, isMuted: false, uptime: 3.00) == true)
+    }
+
+    @Test("AudioPCMProcessor downmixes 3-channel 48kHz MacBook Air mic without silent-channel dilution, anti-phase cancellation, or NaN poisoning, and converts cleanly to 16kHz Int16 PCM")
+    func multiChannelDownmixAnd48kTo16kConversion() throws {
+        let frameCount: AVAudioFrameCount = 1920 // 40ms @ 48kHz
+        let layout3Ch = try #require(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 3))
+        let fmt3Ch = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, interleaved: false, channelLayout: layout3Ch)
+        let monoFmt = try #require(
+            AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)
+        )
+        let target16k = try #require(
+            AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)
+        )
+
+        // 1. 3-channel MacBook Air layout where ONLY channel 0 carries voice and ch1/ch2 are silent:
+        //    MUST preserve full unity amplitude (peak ~0.50, NOT diluted to 0.167!)
+        let singleActiveBuf = try #require(AVAudioPCMBuffer(pcmFormat: fmt3Ch, frameCapacity: frameCount))
+        singleActiveBuf.frameLength = frameCount
+        let ch0 = try #require(singleActiveBuf.floatChannelData?[0])
+        let ch1 = try #require(singleActiveBuf.floatChannelData?[1])
+        let ch2 = try #require(singleActiveBuf.floatChannelData?[2])
+        for i in 0..<Int(frameCount) {
+            ch0[i] = 0.5 * sin(2.0 * Float.pi * 440.0 * Float(i) / 48_000.0)
+            ch1[i] = 0
+            ch2[i] = 0
+        }
+
+        let monoOut = try #require(AVAudioPCMBuffer(pcmFormat: monoFmt, frameCapacity: frameCount))
+        let res1 = try #require(AudioPCMProcessor.downmixToMono(from: singleActiveBuf, into: monoOut))
+        #expect(res1.activeChannelCount == 1)
+        #expect(res1.peak > 0.48 && res1.peak <= 0.51)
+        #expect(res1.rms > 0.33 && res1.rms < 0.37)
+
+        // Stream 10 consecutive 40ms 48kHz buffers through AVAudioConverter -> PCMChunkAccumulator (50ms = 1600B)
+        let converter = try #require(AVAudioConverter(from: monoFmt, to: target16k))
+        converter.primeMethod = .none
+        var acc = PCMChunkAccumulator(chunkBytes: OpenSkyDiveConstants.inputAudioChunkBytes)
+        var emittedChunks: [Data] = []
+        for _ in 0..<10 {
+            let conv = AudioPCMProcessor.convertMonoFloatToPCM16k(
+                monoBuffer: monoOut,
+                converter: converter,
+                targetFormat: target16k
+            )
+            #expect(conv.error == nil)
+            #expect(!conv.data.isEmpty)
+            emittedChunks.append(contentsOf: acc.append(conv.data))
+        }
+        // 10 * 40ms = 400ms => ~7-8 fixed 50ms chunks (1,600 bytes each), all carrying non-zero Int16 audio!
+        #expect(emittedChunks.count >= 7)
+        for chunk in emittedChunks {
+            #expect(chunk.count == 1600)
+            let maxSample: Int16 = chunk.withUnsafeBytes { raw in
+                raw.bindMemory(to: Int16.self).reduce(Int16(0)) { accMax, s in
+                    let mag: Int16 = (s == Int16.min) ? Int16.max : abs(s)
+                    return max(accMax, mag)
+                }
+            }
+            #expect(maxSample > 8_000, "Converted 16kHz Int16 PCM chunk lost amplitude: maxSample=\(maxSample)")
+        }
+
+        // 2. Anti-phase channels (ch0 = +sin, ch1 = -sin, ch2 = 0): MUST NOT cancel out to silence!
+        let antiPhaseBuf = try #require(AVAudioPCMBuffer(pcmFormat: fmt3Ch, frameCapacity: frameCount))
+        antiPhaseBuf.frameLength = frameCount
+        let ap0 = try #require(antiPhaseBuf.floatChannelData?[0])
+        let ap1 = try #require(antiPhaseBuf.floatChannelData?[1])
+        let ap2 = try #require(antiPhaseBuf.floatChannelData?[2])
+        for i in 0..<Int(frameCount) {
+            let s = 0.5 * sin(2.0 * Float.pi * 440.0 * Float(i) / 48_000.0)
+            ap0[i] = s
+            ap1[i] = -s
+            ap2[i] = 0
+        }
+        let resAnti = try #require(AudioPCMProcessor.downmixToMono(from: antiPhaseBuf, into: monoOut))
+        #expect(resAnti.activeChannelCount == 2)
+        #expect(resAnti.peak > 0.45, "Anti-phase beamforming channels canceled out (peak=\(resAnti.peak))")
+
+        // 3. NaN / Inf sanitization: corrupted samples MUST NEVER poison RMS or output buffer
+        let dirtyBuf = try #require(AVAudioPCMBuffer(pcmFormat: fmt3Ch, frameCapacity: frameCount))
+        dirtyBuf.frameLength = frameCount
+        let d0 = try #require(dirtyBuf.floatChannelData?[0])
+        let d1 = try #require(dirtyBuf.floatChannelData?[1])
+        let d2 = try #require(dirtyBuf.floatChannelData?[2])
+        for i in 0..<Int(frameCount) {
+            d0[i] = (i % 50 == 0) ? Float.nan : ((i % 75 == 0) ? Float.infinity : 0.25)
+            d1[i] = 0
+            d2[i] = 0
+        }
+        let resDirty = try #require(AudioPCMProcessor.downmixToMono(from: dirtyBuf, into: monoOut))
+        #expect(resDirty.rms.isFinite && resDirty.rms > 0.20)
+        #expect(resDirty.peak.isFinite && resDirty.peak <= 0.26)
+    }
+
+    @Test("CaptureHealthWatchdog detects dead VPIO digital-zero streams in 2.5s, ignores mute, tolerates room noise floor, and recovers cleanly")
+    func captureHealthWatchdogLifecycle() {
+        var wd = CaptureHealthWatchdog(
+            digitalSilencePeakThreshold: 1e-6,
+            vpioStartupTimeoutSeconds: 2.5,
+            vpioMidStreamSilenceSeconds: 6.0,
+            noSignalWarningSeconds: 4.0
+        )
+
+        // 1. VPIO delivering 100% digital zeros (-120 dB, e.g. broken Bluetooth HFP AUVPAggregate) triggers fallback at 2.5s
+        wd.beginMonitoring(at: 10.0, isAECActive: true)
+        #expect(wd.recordBuffer(peak: 0, isMuted: false, uptime: 11.0) == .none)
+        #expect(wd.recordBuffer(peak: 0, isMuted: false, uptime: 12.4) == .none)
+        #expect(wd.recordBuffer(peak: 0, isMuted: false, uptime: 12.6) == .fallbackToNonVPIO)
+        // Never double-triggers
+        #expect(wd.recordBuffer(peak: 0, isMuted: false, uptime: 15.0) == .none)
+
+        // 2. VPIO with ZERO tap callbacks at all triggers fallback via poll() at 2.5s
+        wd.beginMonitoring(at: 20.0, isAECActive: true)
+        #expect(wd.poll(isMuted: false, uptime: 21.5) == .none)
+        #expect(wd.poll(isMuted: false, uptime: 22.6) == .fallbackToNonVPIO)
+
+        // 3. Muted session NEVER triggers false fallback, and unmuting resets the deadline
+        wd.beginMonitoring(at: 30.0, isAECActive: true)
+        #expect(wd.poll(isMuted: true, uptime: 40.0) == .none)
+        wd.resetForUnmute(at: 40.0)
+        #expect(wd.poll(isMuted: false, uptime: 41.5) == .none)
+        #expect(wd.poll(isMuted: false, uptime: 42.6) == .fallbackToNonVPIO)
+
+        // 4. Healthy physical mic noise floor (-66 dB -> peak ~0.0005) stays healthy indefinitely
+        wd.beginMonitoring(at: 50.0, isAECActive: true)
+        #expect(wd.recordBuffer(peak: 0.0005, isMuted: false, uptime: 50.1) == .none)
+        #expect(wd.hasReceivedLiveSignal == true)
+        #expect(wd.recordBuffer(peak: 0.0004, isMuted: false, uptime: 60.0) == .none)
+
+        // 5. Non-VPIO continuous digital silence warns user at 4.0s and clears when signal recovers
+        wd.beginMonitoring(at: 70.0, isAECActive: false)
+        #expect(wd.recordBuffer(peak: 0, isMuted: false, uptime: 73.5) == .none)
+        #expect(wd.recordBuffer(peak: 0, isMuted: false, uptime: 74.1) == .warnNoMicSignal)
+        #expect(wd.recordBuffer(peak: 0, isMuted: false, uptime: 76.0) == .none)
+        #expect(wd.recordBuffer(peak: 0.08, isMuted: false, uptime: 76.5) == .recoveredSignal)
+        #expect(wd.hasWarnedNoSignal == false)
     }
 
     @Test("Output-only audio fallback keeps 24kHz speaker playback working and surfaces actionable non-fatal Mic notice")

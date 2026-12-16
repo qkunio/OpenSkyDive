@@ -48,9 +48,13 @@ public final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
     public func close() {
         window?.orderOut(nil)
+        // Tear down SwiftUI hosting hierarchy immediately so OnboardingView cancels its TCC polling `.task`
+        // and stops animating its 6-puff hero orb while hidden (preventing 4x/sec TCC IPCs & ~30% background CPU).
+        window?.contentView = NSView()
     }
 
     public func windowWillClose(_ notification: Notification) {
+        window?.contentView = NSView()
         onClose?()
     }
 }

@@ -3,6 +3,7 @@ import AudioToolbox
 import AVFoundation
 import CoreAudio
 import Foundation
+import os
 import Synchronization
 
 public enum AudioDuplexError: Error, Sendable, LocalizedError {
@@ -10,6 +11,7 @@ public enum AudioDuplexError: Error, Sendable, LocalizedError {
     case invalidOutputFormat(String)
     case converterCreationFailed(String)
     case playbackStartFailed(String)
+    case inputDeviceSelectionFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -21,6 +23,8 @@ public enum AudioDuplexError: Error, Sendable, LocalizedError {
             return L10n.t("无法创建 16kHz PCM 音频转换器：\(desc)", "Could not configure 16kHz PCM audio converter: \(desc)")
         case .playbackStartFailed(let desc):
             return L10n.t("无法启动音频播放引擎：\(desc)", "Could not start audio playback engine: \(desc)")
+        case .inputDeviceSelectionFailed(let desc):
+            return L10n.t("无法切换到所选麦克风设备：\(desc)", "Could not bind preferred input device: \(desc)")
         }
     }
 }
@@ -170,19 +174,424 @@ public struct LocalBargeInDetector: Sendable, Equatable {
     }
 }
 
+/// Pure, deterministic capture-health watchdog that detects dead macOS `AUVoiceProcessor` (VPIO)
+/// aggregate streams (e.g. Bluetooth HFP `AUHalStreamFormats are invalid` producing 0 tap callbacks or
+/// continuous exact digital zeros `-120 dB`) and triggers automatic fallback to clean non-VPIO AUHAL.
+public enum CaptureHealthAction: Sendable, Equatable {
+    case none
+    case fallbackToNonVPIO
+    case warnNoMicSignal
+    case recoveredSignal
+}
+
+public struct CaptureHealthWatchdog: Sendable, Equatable {
+    /// Any live physical microphone has thermal/ADC noise floor well above -120 dB (`1e-6`).
+    public let digitalSilencePeakThreshold: Float
+    /// Maximum startup duration with zero buffers or pure digital zeros before VPIO auto-recovers.
+    public let vpioStartupTimeoutSeconds: TimeInterval
+    /// Continuous exact-digital-zero duration mid-stream before VPIO auto-recovers.
+    public let vpioMidStreamSilenceSeconds: TimeInterval
+    /// Continuous zero-signal duration in non-VPIO mode before warning the user to check/switch mic.
+    public let noSignalWarningSeconds: TimeInterval
+
+    public private(set) var isMonitoring: Bool = false
+    public private(set) var isAECActive: Bool = false
+    public private(set) var hasReceivedLiveSignal: Bool = false
+    public private(set) var hasTriggeredFallback: Bool = false
+    public private(set) var hasWarnedNoSignal: Bool = false
+    private var silenceStartUptime: TimeInterval = 0
+
+    public init(
+        digitalSilencePeakThreshold: Float = 1e-6,
+        vpioStartupTimeoutSeconds: TimeInterval = 2.5,
+        vpioMidStreamSilenceSeconds: TimeInterval = 6.0,
+        noSignalWarningSeconds: TimeInterval = 4.0
+    ) {
+        self.digitalSilencePeakThreshold = digitalSilencePeakThreshold
+        self.vpioStartupTimeoutSeconds = max(0.5, vpioStartupTimeoutSeconds)
+        self.vpioMidStreamSilenceSeconds = max(1.0, vpioMidStreamSilenceSeconds)
+        self.noSignalWarningSeconds = max(1.0, noSignalWarningSeconds)
+    }
+
+    public mutating func beginMonitoring(at uptime: TimeInterval, isAECActive: Bool) {
+        self.isMonitoring = true
+        self.isAECActive = isAECActive
+        self.hasReceivedLiveSignal = false
+        self.hasTriggeredFallback = false
+        self.hasWarnedNoSignal = false
+        self.silenceStartUptime = uptime
+    }
+
+    public mutating func stopMonitoring() {
+        self.isMonitoring = false
+        self.hasReceivedLiveSignal = false
+        self.hasTriggeredFallback = false
+        self.hasWarnedNoSignal = false
+        self.silenceStartUptime = 0
+    }
+
+    public mutating func resetForUnmute(at uptime: TimeInterval) {
+        guard isMonitoring else { return }
+        silenceStartUptime = uptime
+    }
+
+    public mutating func recordBuffer(peak: Float, isMuted: Bool, uptime: TimeInterval) -> CaptureHealthAction {
+        guard isMonitoring else { return .none }
+        if isMuted {
+            silenceStartUptime = uptime
+            return .none
+        }
+
+        if peak.isFinite && peak > digitalSilencePeakThreshold {
+            let wasWarned = hasWarnedNoSignal
+            hasReceivedLiveSignal = true
+            hasWarnedNoSignal = false
+            silenceStartUptime = uptime
+            return wasWarned ? .recoveredSignal : .none
+        }
+
+        return evaluateElapsedSilence(at: uptime)
+    }
+
+    public mutating func poll(isMuted: Bool, uptime: TimeInterval) -> CaptureHealthAction {
+        guard isMonitoring else { return .none }
+        if isMuted {
+            silenceStartUptime = uptime
+            return .none
+        }
+        return evaluateElapsedSilence(at: uptime)
+    }
+
+    private mutating func evaluateElapsedSilence(at uptime: TimeInterval) -> CaptureHealthAction {
+        let elapsed = max(0, uptime - silenceStartUptime)
+        if isAECActive {
+            let threshold = hasReceivedLiveSignal ? vpioMidStreamSilenceSeconds : vpioStartupTimeoutSeconds
+            if !hasTriggeredFallback && elapsed >= threshold {
+                hasTriggeredFallback = true
+                return .fallbackToNonVPIO
+            }
+            return .none
+        } else {
+            if !hasWarnedNoSignal && !hasReceivedLiveSignal && elapsed >= noSignalWarningSeconds {
+                hasWarnedNoSignal = true
+                return .warnNoMicSignal
+            }
+            return .none
+        }
+    }
+}
+
+/// Pure, deterministic result of multi-channel hardware PCM downmixing.
+public struct MonoDownmixResult: Sendable, Equatable {
+    public let rms: Float
+    public let peak: Float
+    public let activeChannelCount: Int
+
+    public init(rms: Float, peak: Float, activeChannelCount: Int) {
+        self.rms = rms
+        self.peak = peak
+        self.activeChannelCount = activeChannelCount
+    }
+}
+
+/// Pure, deterministic multi-channel downmixer & 16kHz Int16 PCM resampler (unit-tested).
+/// Properly handles MacBook Air 3-channel mic arrays, 4-channel USB interfaces, and 5ch/9ch VPIO aggregates:
+/// - Sanitizes non-finite (`NaN`/`Inf`) samples before DSP.
+/// - Never dilutes a single active channel by averaging it with silent channels (avoids -9.5 dB / -19 dB drop).
+/// - Never sums anti-phase beamforming / reference channels destructively (verifies positive correlation).
+public enum AudioPCMProcessor {
+    private static let activeChannelPeakThreshold: Float = 1e-6
+
+    public static func downmixToMono(
+        from buffer: AVAudioPCMBuffer,
+        into monoBuffer: AVAudioPCMBuffer
+    ) -> MonoDownmixResult? {
+        let frameCount = Int(buffer.frameLength)
+        guard frameCount > 0,
+              Int(monoBuffer.frameCapacity) >= frameCount,
+              let dst = monoBuffer.floatChannelData?[0] else {
+            return nil
+        }
+        monoBuffer.frameLength = buffer.frameLength
+
+        let channels = max(1, Int(buffer.format.channelCount))
+        let common = buffer.format.commonFormat
+
+        if common == .pcmFormatFloat32, let channelData = buffer.floatChannelData {
+            if channels == 1 {
+                copySanitizedFloat(from: channelData[0], to: dst, count: frameCount)
+                return measureMono(dst, count: frameCount, activeChannelCount: peakOf(dst, count: frameCount) > activeChannelPeakThreshold ? 1 : 0)
+            }
+
+            if !buffer.format.isInterleaved {
+                // Non-interleaved multi-channel Float32 (standard macOS CoreAudio / MacBook Air 3ch / VPIO 5ch/9ch)
+                var scratchChannels: [[Float]] = []
+                scratchChannels.reserveCapacity(channels)
+                var channelRMS = [Float](repeating: 0, count: channels)
+                var channelPeak = [Float](repeating: 0, count: channels)
+                var activeIndices: [Int] = []
+
+                for ch in 0..<channels {
+                    var clean = [Float](repeating: 0, count: frameCount)
+                    clean.withUnsafeMutableBufferPointer { buf in
+                        copySanitizedFloat(from: channelData[ch], to: buf.baseAddress!, count: frameCount)
+                        var rms: Float = 0
+                        var peak: Float = 0
+                        vDSP_rmsqv(buf.baseAddress!, 1, &rms, vDSP_Length(frameCount))
+                        vDSP_maxmgv(buf.baseAddress!, 1, &peak, vDSP_Length(frameCount))
+                        channelRMS[ch] = rms
+                        channelPeak[ch] = peak
+                    }
+                    if channelPeak[ch] > activeChannelPeakThreshold {
+                        activeIndices.append(ch)
+                    }
+                    scratchChannels.append(clean)
+                }
+
+                return mixActiveChannels(
+                    scratchChannels: scratchChannels,
+                    channelRMS: channelRMS,
+                    activeIndices: activeIndices,
+                    into: dst,
+                    frameCount: frameCount
+                )
+            } else {
+                // Interleaved multi-channel Float32
+                let src = channelData[0]
+                var scratchChannels = Array(repeating: [Float](repeating: 0, count: frameCount), count: channels)
+                for i in 0..<frameCount {
+                    let base = i * channels
+                    for ch in 0..<channels {
+                        let sample = src[base + ch]
+                        scratchChannels[ch][i] = sample.isFinite ? sample : 0
+                    }
+                }
+                var channelRMS = [Float](repeating: 0, count: channels)
+                var activeIndices: [Int] = []
+                for ch in 0..<channels {
+                    var rms: Float = 0
+                    var peak: Float = 0
+                    scratchChannels[ch].withUnsafeBufferPointer { buf in
+                        vDSP_rmsqv(buf.baseAddress!, 1, &rms, vDSP_Length(frameCount))
+                        vDSP_maxmgv(buf.baseAddress!, 1, &peak, vDSP_Length(frameCount))
+                    }
+                    channelRMS[ch] = rms
+                    if peak > activeChannelPeakThreshold {
+                        activeIndices.append(ch)
+                    }
+                }
+                return mixActiveChannels(
+                    scratchChannels: scratchChannels,
+                    channelRMS: channelRMS,
+                    activeIndices: activeIndices,
+                    into: dst,
+                    frameCount: frameCount
+                )
+            }
+        } else if common == .pcmFormatInt16, let int16Channels = buffer.int16ChannelData {
+            var scale: Float = 1.0 / 32768.0
+            if channels == 1 || !buffer.format.isInterleaved {
+                var scratchChannels = Array(repeating: [Float](repeating: 0, count: frameCount), count: channels)
+                var channelRMS = [Float](repeating: 0, count: channels)
+                var activeIndices: [Int] = []
+                for ch in 0..<channels {
+                    scratchChannels[ch].withUnsafeMutableBufferPointer { buf in
+                        vDSP_vflt16(int16Channels[ch], 1, buf.baseAddress!, 1, vDSP_Length(frameCount))
+                        vDSP_vsmul(buf.baseAddress!, 1, &scale, buf.baseAddress!, 1, vDSP_Length(frameCount))
+                        var rms: Float = 0
+                        var peak: Float = 0
+                        vDSP_rmsqv(buf.baseAddress!, 1, &rms, vDSP_Length(frameCount))
+                        vDSP_maxmgv(buf.baseAddress!, 1, &peak, vDSP_Length(frameCount))
+                        channelRMS[ch] = rms
+                        if peak > activeChannelPeakThreshold {
+                            activeIndices.append(ch)
+                        }
+                    }
+                }
+                return mixActiveChannels(
+                    scratchChannels: scratchChannels,
+                    channelRMS: channelRMS,
+                    activeIndices: activeIndices,
+                    into: dst,
+                    frameCount: frameCount
+                )
+            } else {
+                let src = int16Channels[0]
+                var scratchChannels = Array(repeating: [Float](repeating: 0, count: frameCount), count: channels)
+                for i in 0..<frameCount {
+                    let base = i * channels
+                    for ch in 0..<channels {
+                        scratchChannels[ch][i] = Float(src[base + ch]) * scale
+                    }
+                }
+                var channelRMS = [Float](repeating: 0, count: channels)
+                var activeIndices: [Int] = []
+                for ch in 0..<channels {
+                    var rms: Float = 0
+                    var peak: Float = 0
+                    scratchChannels[ch].withUnsafeBufferPointer { buf in
+                        vDSP_rmsqv(buf.baseAddress!, 1, &rms, vDSP_Length(frameCount))
+                        vDSP_maxmgv(buf.baseAddress!, 1, &peak, vDSP_Length(frameCount))
+                    }
+                    channelRMS[ch] = rms
+                    if peak > activeChannelPeakThreshold {
+                        activeIndices.append(ch)
+                    }
+                }
+                return mixActiveChannels(
+                    scratchChannels: scratchChannels,
+                    channelRMS: channelRMS,
+                    activeIndices: activeIndices,
+                    into: dst,
+                    frameCount: frameCount
+                )
+            }
+        }
+
+        return nil
+    }
+
+    public static func convertMonoFloatToPCM16k(
+        monoBuffer: AVAudioPCMBuffer,
+        converter: AVAudioConverter,
+        targetFormat: AVAudioFormat
+    ) -> (data: Data, error: NSError?) {
+        let frameCount = Int(monoBuffer.frameLength)
+        guard frameCount > 0, monoBuffer.format.sampleRate > 0 else {
+            return (Data(), nil)
+        }
+        let ratio = targetFormat.sampleRate / monoBuffer.format.sampleRate
+        let outCapacity = AVAudioFrameCount((Double(frameCount) * ratio).rounded(.up)) + 64
+        guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCapacity) else {
+            return (Data(), nil)
+        }
+
+        var consumed = false
+        var convertError: NSError?
+        let status = converter.convert(to: outBuffer, error: &convertError) { _, outStatus in
+            if consumed {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            consumed = true
+            outStatus.pointee = .haveData
+            return monoBuffer
+        }
+
+        if status == .error || convertError != nil {
+            converter.reset()
+            return (Data(), convertError)
+        }
+        guard outBuffer.frameLength > 0, let int16Ptr = outBuffer.int16ChannelData?[0] else {
+            return (Data(), nil)
+        }
+        let rawPCM = Data(bytes: int16Ptr, count: Int(outBuffer.frameLength) * MemoryLayout<Int16>.size)
+        return (rawPCM, nil)
+    }
+
+    private static func copySanitizedFloat(from src: UnsafePointer<Float>, to dst: UnsafeMutablePointer<Float>, count: Int) {
+        for i in 0..<count {
+            let v = src[i]
+            dst[i] = v.isFinite ? v : 0
+        }
+    }
+
+    private static func peakOf(_ ptr: UnsafePointer<Float>, count: Int) -> Float {
+        var peak: Float = 0
+        vDSP_maxmgv(ptr, 1, &peak, vDSP_Length(count))
+        return peak
+    }
+
+    private static func measureMono(_ ptr: UnsafePointer<Float>, count: Int, activeChannelCount: Int) -> MonoDownmixResult {
+        var rms: Float = 0
+        var peak: Float = 0
+        vDSP_rmsqv(ptr, 1, &rms, vDSP_Length(count))
+        vDSP_maxmgv(ptr, 1, &peak, vDSP_Length(count))
+        return MonoDownmixResult(
+            rms: rms.isFinite ? rms : 0,
+            peak: peak.isFinite ? peak : 0,
+            activeChannelCount: activeChannelCount
+        )
+    }
+
+    private static func mixActiveChannels(
+        scratchChannels: [[Float]],
+        channelRMS: [Float],
+        activeIndices: [Int],
+        into dst: UnsafeMutablePointer<Float>,
+        frameCount: Int
+    ) -> MonoDownmixResult {
+        guard !activeIndices.isEmpty else {
+            vDSP_vclr(dst, 1, vDSP_Length(frameCount))
+            return MonoDownmixResult(rms: 0, peak: 0, activeChannelCount: 0)
+        }
+
+        if activeIndices.count == 1 {
+            let only = activeIndices[0]
+            scratchChannels[only].withUnsafeBufferPointer { buf in
+                _ = memcpy(dst, buf.baseAddress!, frameCount * MemoryLayout<Float>.size)
+            }
+            return measureMono(dst, count: frameCount, activeChannelCount: 1)
+        }
+
+        let sorted = activeIndices.sorted { channelRMS[$0] > channelRMS[$1] }
+        let best = sorted[0]
+        let second = sorted[1]
+
+        // If a single channel dominates by >= 6 dB (2x RMS), use it directly at unity gain.
+        if channelRMS[best] >= channelRMS[second] * 2.0 {
+            scratchChannels[best].withUnsafeBufferPointer { buf in
+                _ = memcpy(dst, buf.baseAddress!, frameCount * MemoryLayout<Float>.size)
+            }
+            return measureMono(dst, count: frameCount, activeChannelCount: activeIndices.count)
+        }
+
+        // Otherwise average ONLY positively-correlated active channels so anti-phase beamforming signals never cancel!
+        var coherent: [Int] = [best]
+        scratchChannels[best].withUnsafeBufferPointer { bestBuf in
+            for ch in sorted.dropFirst() {
+                var dot: Float = 0
+                scratchChannels[ch].withUnsafeBufferPointer { chBuf in
+                    vDSP_dotpr(bestBuf.baseAddress!, 1, chBuf.baseAddress!, 1, &dot, vDSP_Length(frameCount))
+                }
+                if dot >= 0 {
+                    coherent.append(ch)
+                }
+            }
+        }
+
+        scratchChannels[coherent[0]].withUnsafeBufferPointer { firstBuf in
+            _ = memcpy(dst, firstBuf.baseAddress!, frameCount * MemoryLayout<Float>.size)
+        }
+        if coherent.count > 1 {
+            for ch in coherent.dropFirst() {
+                scratchChannels[ch].withUnsafeBufferPointer { chBuf in
+                    vDSP_vadd(dst, 1, chBuf.baseAddress!, 1, dst, 1, vDSP_Length(frameCount))
+                }
+            }
+            var invCount = 1.0 / Float(coherent.count)
+            vDSP_vsmul(dst, 1, &invCount, dst, 1, vDSP_Length(frameCount))
+        }
+        return measureMono(dst, count: frameCount, activeChannelCount: activeIndices.count)
+    }
+}
+
 /// Full-duplex low-latency macOS `AVAudioEngine` service:
 /// - **Decoupled Output-Only Fallback**: Speaker playback (24kHz PCM) ALWAYS initializes even when
 ///   Microphone permission is denied/skipped or mic capture fails—never leaving Gemini silent.
-/// - **Proper macOS VoiceProcessingIO (AEC)**: Enables VPIO on the I/O unit cleanly, aligns post-VPIO
-///   formats, downmixes arbitrary multi-channel mics (2ch/4ch/9ch) explicitly to mono Float32 before
-///   resampling to 16kHz Int16 PCM, and converts 24kHz server PCM cleanly to the hardware mixer rate.
-/// - **Conservative No-AEC Echo Gating**: If VPIO cannot be enabled (split Bluetooth/virtual routes),
-///   exposes `isAECActive == false`, surfaces a clear non-fatal warning, and gates low-level speaker
-///   bleed while `isModelSpeaking` to prevent infinite self-interruption loops.
+/// - **Proper macOS VoiceProcessingIO (AEC)**: Enables VPIO ONCE on `inputNode` (sharing the unified
+///   `AUVoiceProcessor` across input & output without double Bluetooth HFP renegotiation), recreates a
+///   fresh `AVAudioEngine` on teardown/fallback/route switches, applies `preferredInputUID` post-VPIO,
+///   and downmixes multi-channel mics (3ch MacBook Air / 4ch USB / 5ch-9ch VPIO) cleanly via `AudioPCMProcessor`.
+/// - **Automatic Dead-Mic / Silent-VPIO Watchdog**: Detects macOS `AUVoiceProcessor` stream-format
+///   corruption (0 callbacks or continuous `-120 dB` digital zeros for 2.5s) and automatically rebuilds
+///   a fresh non-VPIO AUHAL duplex graph so speech is NEVER silently dropped.
 /// - **FIFO 50ms Chunk Framing & Playout-Accurate Metering**: Accumulates 1,600-byte (50ms) 16kHz chunks,
-///   uses a 50ms playback pre-roll jitter buffer, meters playout RMS from `mainMixerNode` (throttled ~18Hz),
-///   and triggers sub-50ms local barge-in flush when AEC is active.
+///   uses a 50ms playback pre-roll jitter buffer, deduplicates UI meter callbacks, and triggers sub-50ms
+///   local barge-in flush when AEC is active.
 public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable {
+    private static let logger = Logger(subsystem: "dev.openskydive.core", category: "AudioDuplex")
+
     private struct State: @unchecked Sendable {
         var isRunning = false
         var isCaptureActive = false
@@ -192,17 +601,22 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
         var isOutputOnly = false
         var isMuted = false
         var isModelSpeaking = false
+        var vpioDisabledForCurrentRoute = false
         var preferredInputUID: String?
         var activeInputDeviceName: String?
 
+        var captureSessionToken: UInt64 = 0
         var playbackGeneration: UInt64 = 0
         var activeScheduledBuffers = 0
         var lastInputLevelEmitUptime: TimeInterval = 0
         var lastOutputLevelEmitUptime: TimeInterval = 0
+        var lastEmittedInputLevel: Float = -1
+        var lastEmittedOutputLevel: Float = -1
 
         var accumulator = PCMChunkAccumulator()
         var jitterBuffer = PlaybackJitterBuffer()
         var bargeInDetector = LocalBargeInDetector()
+        var captureWatchdog = CaptureHealthWatchdog()
 
         var onInputPCM16k: (@Sendable (Data) -> Void)?
         var onInputLevel: (@Sendable (Float) -> Void)?
@@ -214,28 +628,67 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
         var configObserver: NSObjectProtocol?
         var restartWorkItem: DispatchWorkItem?
         var preRollDrainWorkItem: DispatchWorkItem?
+        var watchdogTimer: DispatchSourceTimer?
     }
 
-    private final class ConverterBox: @unchecked Sendable {
-        let converter: AVAudioConverter
-        init(_ converter: AVAudioConverter) {
-            self.converter = converter
+    private final class CaptureConverterBox: @unchecked Sendable {
+        private struct Inner: @unchecked Sendable {
+            var inputSampleRate: Double
+            var monoFormat: AVAudioFormat
+            var converter: AVAudioConverter
+        }
+
+        private let targetFormat: AVAudioFormat
+        private let lock: Mutex<Inner>
+
+        init(initialMonoFormat: AVAudioFormat, initialConverter: AVAudioConverter, targetFormat: AVAudioFormat) {
+            self.targetFormat = targetFormat
+            self.lock = Mutex(
+                Inner(
+                    inputSampleRate: initialMonoFormat.sampleRate,
+                    monoFormat: initialMonoFormat,
+                    converter: initialConverter
+                )
+            )
+        }
+
+        func resolve(forSampleRate rate: Double) -> (monoFormat: AVAudioFormat, converter: AVAudioConverter)? {
+            guard rate > 0 else { return nil }
+            return lock.withLock { inner in
+                if abs(inner.inputSampleRate - rate) <= 1.0 {
+                    return (inner.monoFormat, inner.converter)
+                }
+                guard let newMono = AVAudioFormat(
+                    commonFormat: .pcmFormatFloat32,
+                    sampleRate: rate,
+                    channels: 1,
+                    interleaved: false
+                ), let newConv = AVAudioConverter(from: newMono, to: targetFormat) else {
+                    return nil
+                }
+                newConv.primeMethod = .none
+                inner.inputSampleRate = rate
+                inner.monoFormat = newMono
+                inner.converter = newConv
+                return (newMono, newConv)
+            }
         }
     }
 
-    private let engine = AVAudioEngine()
-    private let playerNode = AVAudioPlayerNode()
+    // audioQueue-confined engine & playback conversion state (recreated cleanly on teardown/fallback)
+    private var engine = AVAudioEngine()
+    private var playerNode = AVAudioPlayerNode()
     private let audioQueue = DispatchQueue(label: "dev.openskydive.audiograph", qos: .userInitiated)
     private let source24kFloatFormat: AVAudioFormat
     private let captureTargetFormat: AVAudioFormat
     private let stateLock = Mutex<State>(State())
     private let enableVoiceProcessing: Bool
 
-    // audioQueue-confined playback conversion state
     private var playbackNodeFormat: AVAudioFormat
     private var outputConverter: AVAudioConverter?
 
     private static let levelThrottleInterval: TimeInterval = 1.0 / 18.0
+    private static let levelDeltaThreshold: Float = 0.005
     private static let noAECEchoGateThreshold: Float = 0.16
 
     public init(enableVoiceProcessing: Bool = true) {
@@ -256,15 +709,18 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
     }
 
     deinit {
-        let observer = stateLock.withLock { state -> NSObjectProtocol? in
+        let (observer, timer) = stateLock.withLock { state -> (NSObjectProtocol?, DispatchSourceTimer?) in
             let obs = state.configObserver
             state.configObserver = nil
             state.restartWorkItem?.cancel()
             state.restartWorkItem = nil
             state.preRollDrainWorkItem?.cancel()
             state.preRollDrainWorkItem = nil
-            return obs
+            let t = state.watchdogTimer
+            state.watchdogTimer = nil
+            return (obs, t)
         }
+        timer?.cancel()
         if let observer {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -300,9 +756,10 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<AudioDuplexStartStatus, Error>) in
             audioQueue.async {
                 do {
-                    self.tearDownGraphLocked()
+                    self.tearDownGraphLocked(recreateEngine: true)
                     self.stateLock.withLock { state in
                         state.preferredInputUID = preferredInputUID
+                        state.vpioDisabledForCurrentRoute = false
                         state.onInputPCM16k = onInputPCM16k
                         state.onInputLevel = onInputLevel
                         state.onOutputLevel = onOutputLevel
@@ -312,23 +769,27 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
                         state.accumulator.reset()
                         state.jitterBuffer.reset()
                         state.bargeInDetector.reset()
+                        state.captureWatchdog.stopMonitoring()
                         state.playbackGeneration &+= 1
                         state.activeScheduledBuffers = 0
+                        state.lastEmittedInputLevel = -1
+                        state.lastEmittedOutputLevel = -1
                         state.isModelSpeaking = false
                     }
                     let status = try self.configureAndStartBestGraphLocked()
-                    self.installConfigurationChangeObserver()
+                    self.installConfigurationChangeObserverLocked()
                     self.stateLock.withLock { $0.isRunning = true }
                     onRuntimeStatusChanged(status)
                     cont.resume(returning: status)
                 } catch {
-                    self.tearDownGraphLocked()
+                    self.tearDownGraphLocked(recreateEngine: true)
                     self.stateLock.withLock { state in
                         state.isRunning = false
                         state.isCaptureActive = false
                         state.isPlaybackActive = false
                         state.isAECActive = false
                         state.isOutputOnly = false
+                        state.captureWatchdog.stopMonitoring()
                     }
                     cont.resume(throwing: error)
                 }
@@ -339,8 +800,7 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
     public func stop() async {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             audioQueue.async {
-                self.removeConfigurationChangeObserver()
-                self.tearDownGraphLocked()
+                self.tearDownGraphLocked(recreateEngine: true)
                 let (onIn, onOut, onPlay) = self.stateLock.withLock { state -> ((@Sendable (Float) -> Void)?, (@Sendable (Float) -> Void)?, (@Sendable (Bool) -> Void)?) in
                     let callbacks = (state.onInputLevel, state.onOutputLevel, state.onPlaybackStateChanged)
                     state.isRunning = false
@@ -349,11 +809,15 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
                     state.isAECActive = false
                     state.isOutputOnly = false
                     state.isModelSpeaking = false
+                    state.vpioDisabledForCurrentRoute = false
                     state.playbackGeneration &+= 1
                     state.activeScheduledBuffers = 0
+                    state.lastEmittedInputLevel = -1
+                    state.lastEmittedOutputLevel = -1
                     state.accumulator.reset()
                     state.jitterBuffer.reset()
                     state.bargeInDetector.reset()
+                    state.captureWatchdog.stopMonitoring()
                     state.preRollDrainWorkItem?.cancel()
                     state.preRollDrainWorkItem = nil
                     state.onInputPCM16k = nil
@@ -373,11 +837,15 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
     }
 
     public func setInputMuted(_ muted: Bool) async {
+        let now = ProcessInfo.processInfo.systemUptime
         let onInputLevel = stateLock.withLock { state -> (@Sendable (Float) -> Void)? in
             state.isMuted = muted
             if muted {
                 state.accumulator.reset()
                 state.bargeInDetector.reset()
+                state.lastEmittedInputLevel = 0
+            } else {
+                state.captureWatchdog.resetForUnmute(at: now)
             }
             return muted ? state.onInputLevel : nil
         }
@@ -449,6 +917,7 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
         let shouldRestart = stateLock.withLock { state -> Bool in
             guard state.preferredInputUID != uid else { return false }
             state.preferredInputUID = uid
+            state.vpioDisabledForCurrentRoute = false
             return state.isRunning
         }
         guard shouldRestart else { return }
@@ -456,8 +925,9 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             audioQueue.async {
                 do {
-                    self.tearDownGraphLocked()
+                    self.tearDownGraphLocked(recreateEngine: true)
                     let status = try self.configureAndStartBestGraphLocked()
+                    self.installConfigurationChangeObserverLocked()
                     let cb = self.stateLock.withLock { $0.onRuntimeStatusChanged }
                     cb?(status)
                     cont.resume()
@@ -476,6 +946,7 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
             state.playbackGeneration &+= 1
             state.activeScheduledBuffers = 0
             state.isModelSpeaking = false
+            state.lastEmittedOutputLevel = 0
             state.jitterBuffer.reset()
             state.bargeInDetector.reset()
             return (state.onOutputLevel, state.onPlaybackStateChanged)
@@ -552,7 +1023,10 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
                 outStatus.pointee = .haveData
                 return srcBuffer
             }
-            guard status != .error, convErr == nil, converted.frameLength > 0 else { return }
+            if status == .error || convErr != nil || converted.frameLength == 0 {
+                converter.reset()
+                return
+            }
             bufferToSchedule = converted
         } else {
             bufferToSchedule = srcBuffer
@@ -584,6 +1058,7 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
                 state.activeScheduledBuffers = max(0, state.activeScheduledBuffers - 1)
                 if state.activeScheduledBuffers == 0 {
                     state.isModelSpeaking = false
+                    state.lastEmittedOutputLevel = 0
                     state.jitterBuffer.reset()
                     return (true, state.onOutputLevel, state.onPlaybackStateChanged)
                 }
@@ -618,20 +1093,25 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
             )
         }
 
-        let preferredUID = stateLock.withLock { $0.preferredInputUID }
+        let (preferredUID, skipVPIO) = stateLock.withLock { ($0.preferredInputUID, $0.vpioDisabledForCurrentRoute) }
         let deviceName = Self.resolveInputDeviceName(preferredUID: preferredUID)
 
         // 1. Preferred path: Full-duplex with Apple VoiceProcessingIO hardware AEC
-        if enableVoiceProcessing {
+        if enableVoiceProcessing && !skipVPIO {
             do {
                 try configureAndStartDuplexLocked(useVoiceProcessing: true, preferredInputUID: preferredUID)
-                stateLock.withLock { state in
+                let now = ProcessInfo.processInfo.systemUptime
+                let token = stateLock.withLock { state -> UInt64 in
                     state.isCaptureActive = true
                     state.isPlaybackActive = true
                     state.isAECActive = true
                     state.isOutputOnly = false
                     state.activeInputDeviceName = deviceName
+                    state.captureWatchdog.beginMonitoring(at: now, isAECActive: true)
+                    return state.captureSessionToken
                 }
+                startCaptureWatchdogTimerLocked(sessionToken: token)
+                Self.logger.info("Started full-duplex VPIO audio graph (device=\(deviceName ?? "default", privacy: .public))")
                 return AudioDuplexStartStatus(
                     isCaptureActive: true,
                     isPlaybackActive: true,
@@ -642,24 +1122,30 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
                     recoveryAction: nil
                 )
             } catch {
-                tearDownGraphLocked()
+                Self.logger.warning("VPIO duplex start failed (\(error.localizedDescription, privacy: .public)); recreating clean non-VPIO graph")
+                tearDownGraphLocked(recreateEngine: true)
             }
         }
 
-        // 2. Fallback path: Full-duplex without VPIO + conservative echo-gating while speaking (explicitly warned!)
+        // 2. Fallback path: Clean non-VPIO AUHAL full-duplex + conservative echo-gating while speaking
         do {
             try configureAndStartDuplexLocked(useVoiceProcessing: false, preferredInputUID: preferredUID)
-            stateLock.withLock { state in
+            let now = ProcessInfo.processInfo.systemUptime
+            let token = stateLock.withLock { state -> UInt64 in
                 state.isCaptureActive = true
                 state.isPlaybackActive = true
                 state.isAECActive = false
                 state.isOutputOnly = false
                 state.activeInputDeviceName = deviceName
+                state.captureWatchdog.beginMonitoring(at: now, isAECActive: false)
+                return state.captureSessionToken
             }
+            startCaptureWatchdogTimerLocked(sessionToken: token)
+            Self.logger.info("Started non-VPIO AUHAL duplex audio graph (device=\(deviceName ?? "default", privacy: .public))")
             let warning = enableVoiceProcessing
                 ? L10n.t(
-                    "当前音频设备不支持系统回声消除，已启用保守防回声门限（建议佩戴耳机）。",
-                    "Hardware echo cancellation unavailable on this audio route — echo gating active (headphones recommended)."
+                    "当前音频设备不支持系统回声消除，已启用标准麦克风与防回声保护（建议佩戴耳机）。",
+                    "Hardware echo cancellation unavailable on this route — standard mic with echo gating active."
                 )
                 : nil
             return AudioDuplexStartStatus(
@@ -672,7 +1158,8 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
                 recoveryAction: nil
             )
         } catch let captureErr {
-            tearDownGraphLocked()
+            Self.logger.error("Non-VPIO duplex start failed (\(captureErr.localizedDescription, privacy: .public)); degrading to output-only")
+            tearDownGraphLocked(recreateEngine: true)
             // 3. Final safety net: Output-only playback so Gemini voice replies STILL work!
             try configureAndStartOutputOnlyLocked()
             let warning = L10n.t(
@@ -686,7 +1173,7 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
                 isOutputOnly: true,
                 activeInputDeviceName: nil,
                 warningMessage: warning,
-                recoveryAction: .openMicSettings
+                recoveryAction: .openAudioSettings
             )
         }
     }
@@ -694,8 +1181,6 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
     private func configureAndStartOutputOnlyLocked() throws {
         let outputNode = engine.outputNode
         let mainMixer = engine.mainMixerNode
-
-        try? outputNode.setVoiceProcessingEnabled(false)
 
         if !engine.attachedNodes.contains(playerNode) {
             engine.attach(playerNode)
@@ -715,11 +1200,13 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
         playerNode.play()
 
         stateLock.withLock { state in
+            state.captureSessionToken &+= 1
             state.isCaptureActive = false
             state.isPlaybackActive = true
             state.isAECActive = false
             state.isOutputOnly = true
             state.activeInputDeviceName = nil
+            state.captureWatchdog.stopMonitoring()
         }
     }
 
@@ -731,12 +1218,40 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
         let outputNode = engine.outputNode
         let mainMixer = engine.mainMixerNode
 
-        // Apply user-preferred CoreAudio input device BEFORE enabling VPIO / starting graph
-        if let uid = preferredInputUID, !uid.isEmpty,
-           let deviceID = Self.coreAudioDeviceID(forUID: uid),
-           let audioUnit = inputNode.audioUnit {
+        // Resolve optional explicit CoreAudio input device selection
+        let preferredDeviceID: AudioDeviceID?
+        if let uid = preferredInputUID, !uid.isEmpty {
+            preferredDeviceID = Self.coreAudioDeviceID(forUID: uid)
+        } else {
+            preferredDeviceID = nil
+        }
+        let defaultInputID = Self.defaultCoreAudioInputDeviceID()
+        let wantsNonDefaultInput = (preferredDeviceID != nil && preferredDeviceID != defaultInputID)
+
+        // IMPORTANT: On macOS AVAudioEngine, enabling VPIO on `inputNode` ALONE enables the unified
+        // `AUVoiceProcessor` across BOTH input and output nodes. Calling `outputNode.setVoiceProcessingEnabled(true)`
+        // redundantly triggers a second Bluetooth HFP renegotiation (`SetBluetoothAudioFormatAndWait`) that times out
+        // and corrupts `AUVPAggregate` stream formats into 100% digital silence!
+        if useVoiceProcessing {
+            // When user explicitly selected a non-default microphone (e.g. MacBook Air mic while AirPods are active),
+            // bypass VPIO aggregate so AUHAL binds deterministically to the user's chosen input device.
+            if wantsNonDefaultInput {
+                throw AudioDuplexError.inputDeviceSelectionFailed("Explicit non-default input device prefers direct AUHAL binding")
+            }
+            try inputNode.setVoiceProcessingEnabled(true)
+            inputNode.voiceProcessingOtherAudioDuckingConfiguration =
+                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+                    enableAdvancedDucking: false,
+                    duckingLevel: .min
+                )
+        } else if inputNode.isVoiceProcessingEnabled {
+            try? inputNode.setVoiceProcessingEnabled(false)
+        }
+
+        // Apply explicit CoreAudio input device AFTER configuring VPIO so AudioUnit replacement never wipes it out!
+        if let deviceID = preferredDeviceID, let audioUnit = inputNode.audioUnit {
             var devID = deviceID
-            _ = AudioUnitSetProperty(
+            let status = AudioUnitSetProperty(
                 audioUnit,
                 kAudioOutputUnitProperty_CurrentDevice,
                 kAudioUnitScope_Global,
@@ -744,24 +1259,15 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
                 &devID,
                 UInt32(MemoryLayout<AudioDeviceID>.size)
             )
+            if status != noErr {
+                Self.logger.warning("AudioUnitSetProperty(CurrentDevice=\(deviceID)) failed with OSStatus=\(status)")
+                if wantsNonDefaultInput {
+                    throw AudioDuplexError.inputDeviceSelectionFailed("OSStatus \(status)")
+                }
+            }
         }
 
-        // Toggle VPIO cleanly BEFORE connecting mixer/output and BEFORE querying bus formats!
-        if useVoiceProcessing {
-            try inputNode.setVoiceProcessingEnabled(true)
-            // Enabling VPIO on outputNode as well guarantees AEC receives the exact render reference on macOS.
-            try? outputNode.setVoiceProcessingEnabled(true)
-            inputNode.voiceProcessingOtherAudioDuckingConfiguration =
-                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
-                    enableAdvancedDucking: false,
-                    duckingLevel: .min
-                )
-        } else {
-            try? inputNode.setVoiceProcessingEnabled(false)
-            try? outputNode.setVoiceProcessingEnabled(false)
-        }
-
-        // Query post-VPIO formats so mixer/player/tap formats match the active AudioUnit exactly.
+        // Query post-VPIO formats so mixer/player/converter match the active AudioUnit exactly.
         let hwInputFormat = inputNode.outputFormat(forBus: 0)
         guard hwInputFormat.sampleRate > 0, hwInputFormat.channelCount > 0 else {
             throw AudioDuplexError.invalidInputFormat("\(hwInputFormat)")
@@ -778,7 +1284,7 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
         try connectPlaybackChainLocked(sampleRate: playbackRate, mainMixer: mainMixer, outputNode: outputNode)
         installOutputPlayoutMeterTapLocked(on: mainMixer)
 
-        // Explicit mono Float32 intermediate format handles ANY hardware channel count (1ch, 2ch, 4ch, 9ch VPIO) cleanly!
+        // Explicit mono Float32 intermediate format handles ANY hardware channel count (1ch, 2ch, 3ch MacBook Air, 5ch/9ch VPIO) cleanly!
         guard let monoFloatFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: hwInputFormat.sampleRate,
@@ -793,21 +1299,33 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
         }
         converter.primeMethod = .none
 
-        let converterBox = ConverterBox(converter)
+        let converterBox = CaptureConverterBox(
+            initialMonoFormat: monoFloatFormat,
+            initialConverter: converter,
+            targetFormat: captureTargetFormat
+        )
         let targetFormat = captureTargetFormat
-        let sampleRateRatio = targetFormat.sampleRate / monoFloatFormat.sampleRate
         // Target ~40ms hardware tap frames (coalesced into exact 50ms = 1,600-byte 16kHz FIFO chunks)
         let tapBufferFrames = AVAudioFrameCount(max(512, min(4096, Int((hwInputFormat.sampleRate * 0.04).rounded()))))
 
+        let sessionToken = stateLock.withLock { state -> UInt64 in
+            state.captureSessionToken &+= 1
+            return state.captureSessionToken
+        }
+
+        Self.logger.info(
+            "Installing mic tap: vpio=\(useVoiceProcessing) ch=\(hwInputFormat.channelCount) rate=\(hwInputFormat.sampleRate) interleaved=\(hwInputFormat.isInterleaved) frames=\(tapBufferFrames)"
+        )
+
         inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: tapBufferFrames, format: hwInputFormat) { [weak self] buffer, _ in
+        // Passing `format: nil` uses the node's exact native output bus format without risking channel-layout mismatch exceptions.
+        inputNode.installTap(onBus: 0, bufferSize: tapBufferFrames, format: nil) { [weak self] buffer, _ in
             guard let self else { return }
             self.processCapturedAudioBuffer(
                 buffer,
-                monoFormat: monoFloatFormat,
+                sessionToken: sessionToken,
                 converterBox: converterBox,
-                targetFormat: targetFormat,
-                sampleRateRatio: sampleRateRatio
+                targetFormat: targetFormat
             )
         }
         stateLock.withLock { $0.hasInputTapInstalled = true }
@@ -851,8 +1369,8 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
         engine.connect(mainMixer, to: outputNode, format: nil)
     }
 
-    /// Meters REAL playout RMS from `mainMixerNode` (throttled ~18 Hz) so orb & waveform animations
-    /// stay locked to what the user is actually hearing out of the speakers—not download bursts.
+    /// Meters REAL playout RMS from `mainMixerNode` (throttled ~18 Hz & delta-deduplicated) so orb & waveform
+    /// animations stay locked to what the user is actually hearing out of the speakers—not download bursts.
     private func installOutputPlayoutMeterTapLocked(on mainMixer: AVAudioMixerNode) {
         mainMixer.removeTap(onBus: 0)
         let tapFormat = mainMixer.outputFormat(forBus: 0)
@@ -861,7 +1379,7 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
         mainMixer.installTap(onBus: 0, bufferSize: frames, format: tapFormat) { [weak self] buffer, _ in
             guard let self else { return }
             let now = ProcessInfo.processInfo.systemUptime
-            let (isPlaying, shouldEmit, onOutLevel) = self.stateLock.withLock { state -> (Bool, Bool, (@Sendable (Float) -> Void)?) in
+            let (isPlaying, shouldSample, onOutLevel) = self.stateLock.withLock { state -> (Bool, Bool, (@Sendable (Float) -> Void)?) in
                 guard state.activeScheduledBuffers > 0 else { return (false, false, nil) }
                 guard (now - state.lastOutputLevelEmitUptime) >= Self.levelThrottleInterval else {
                     return (true, false, nil)
@@ -869,22 +1387,31 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
                 state.lastOutputLevelEmitUptime = now
                 return (true, true, state.onOutputLevel)
             }
-            guard isPlaying, shouldEmit, let onOutLevel,
+            guard isPlaying, shouldSample, let onOutLevel,
                   buffer.frameLength > 0,
                   let ch0 = buffer.floatChannelData?[0] else { return }
 
             var rms: Float = 0
             vDSP_rmsqv(ch0, 1, &rms, vDSP_Length(buffer.frameLength))
-            onOutLevel(min(1.0, rms * 4.2))
+            let reported = rms.isFinite ? min(1.0, rms * 4.2) : 0
+            let shouldEmit = self.stateLock.withLock { state -> Bool in
+                if abs(reported - state.lastEmittedOutputLevel) >= Self.levelDeltaThreshold || (reported == 0 && state.lastEmittedOutputLevel != 0) {
+                    state.lastEmittedOutputLevel = reported
+                    return true
+                }
+                return false
+            }
+            if shouldEmit {
+                onOutLevel(reported)
+            }
         }
     }
 
     private func processCapturedAudioBuffer(
         _ buffer: AVAudioPCMBuffer,
-        monoFormat: AVAudioFormat,
-        converterBox: ConverterBox,
-        targetFormat: AVAudioFormat,
-        sampleRateRatio: Double
+        sessionToken: UInt64,
+        converterBox: CaptureConverterBox,
+        targetFormat: AVAudioFormat
     ) {
         let frameCount = Int(buffer.frameLength)
         guard frameCount > 0 else { return }
@@ -892,6 +1419,7 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
         let now = ProcessInfo.processInfo.systemUptime
         let snapshot = stateLock.withLock { state in
             (
+                validToken: state.captureSessionToken == sessionToken,
                 muted: state.isMuted,
                 isAEC: state.isAECActive,
                 isSpeaking: state.isModelSpeaking,
@@ -900,52 +1428,41 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
                 onBargeIn: state.onLocalBargeIn
             )
         }
+        guard snapshot.validToken else { return }
         if snapshot.muted { return }
 
-        // 1. Explicitly downmix any channel layout (1ch, 2ch, 4ch, 9ch VPIO) to mono Float32
-        guard let monoBuffer = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength),
-              let dst = monoBuffer.floatChannelData?[0] else { return }
-        monoBuffer.frameLength = buffer.frameLength
-
-        let channels = Int(buffer.format.channelCount)
-        if buffer.format.commonFormat == .pcmFormatFloat32, let channelData = buffer.floatChannelData {
-            if channels == 1 || buffer.format.isInterleaved == false {
-                if channels == 1 {
-                    memcpy(dst, channelData[0], frameCount * MemoryLayout<Float>.size)
-                } else {
-                    // Average active channels safely via vDSP
-                    memcpy(dst, channelData[0], frameCount * MemoryLayout<Float>.size)
-                    for ch in 1..<channels {
-                        vDSP_vadd(dst, 1, channelData[ch], 1, dst, 1, vDSP_Length(frameCount))
-                    }
-                    var invCh = 1.0 / Float(channels)
-                    vDSP_vsmul(dst, 1, &invCh, dst, 1, vDSP_Length(frameCount))
-                }
-            } else {
-                // Interleaved Float32 fallback
-                let src = channelData[0]
-                let invCh = 1.0 / Float(max(1, channels))
-                for i in 0..<frameCount {
-                    var sum: Float = 0
-                    let base = i * channels
-                    for ch in 0..<channels {
-                        sum += src[base + ch]
-                    }
-                    dst[i] = sum * invCh
-                }
-            }
-        } else if buffer.format.commonFormat == .pcmFormatInt16, let int16Channels = buffer.int16ChannelData {
-            var scale: Float = 1.0 / 32768.0
-            vDSP_vflt16(int16Channels[0], 1, dst, 1, vDSP_Length(frameCount))
-            vDSP_vsmul(dst, 1, &scale, dst, 1, vDSP_Length(frameCount))
-        } else {
+        // 1. Resolve matching mono Float32 format & converter dynamically for the buffer's exact sample rate
+        guard let (monoFormat, converter) = converterBox.resolve(forSampleRate: buffer.format.sampleRate),
+              let monoBuffer = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength),
+              let dst = monoBuffer.floatChannelData?[0],
+              let downmix = AudioPCMProcessor.downmixToMono(from: buffer, into: monoBuffer) else {
             return
         }
 
-        // 2. Compute input RMS via vDSP
-        var rms: Float = 0
-        vDSP_rmsqv(dst, 1, &rms, vDSP_Length(frameCount))
-        let normalizedLevel = min(1.0, rms * 4.5)
+        // 2. Feed peak to CaptureHealthWatchdog so dead VPIO aggregate streams auto-recover in 2.5s!
+        let (healthAction, cancelStartupTimer) = stateLock.withLock { state -> (CaptureHealthAction, Bool) in
+            guard state.captureSessionToken == sessionToken else { return (.none, false) }
+            let action = state.captureWatchdog.recordBuffer(
+                peak: downmix.peak,
+                isMuted: state.isMuted,
+                uptime: now
+            )
+            let canStopTimer = state.captureWatchdog.hasReceivedLiveSignal && state.watchdogTimer != nil
+            return (action, canStopTimer)
+        }
+        if cancelStartupTimer {
+            audioQueue.async { [weak self] in
+                self?.stopCaptureWatchdogTimerLocked()
+            }
+        }
+        if healthAction != .none {
+            handleCaptureHealthAction(healthAction, sessionToken: sessionToken)
+            if healthAction == .fallbackToNonVPIO {
+                return
+            }
+        }
+
+        let normalizedLevel = min(1.0, downmix.rms * 4.5)
 
         // 3. Conservative echo gating when VPIO/AEC is unavailable & Gemini is speaking
         if !snapshot.isAEC && snapshot.isSpeaking && normalizedLevel < Self.noAECEchoGateThreshold {
@@ -970,65 +1487,197 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
             snapshot.onBargeIn?()
         }
 
-        // 5. Throttled (~18Hz) UI input level metering
+        // 5. Throttled (~18Hz) & delta-deduplicated UI input level metering
+        let reported = (!snapshot.isAEC && snapshot.isSpeaking && normalizedLevel < Self.noAECEchoGateThreshold) ? 0 : normalizedLevel
         let shouldEmitLevel = stateLock.withLock { state -> Bool in
             guard (now - state.lastInputLevelEmitUptime) >= Self.levelThrottleInterval else { return false }
+            let changed = abs(reported - state.lastEmittedInputLevel) >= Self.levelDeltaThreshold
+                || (reported == 0 && state.lastEmittedInputLevel != 0)
+            guard changed else { return false }
             state.lastInputLevelEmitUptime = now
+            state.lastEmittedInputLevel = reported
             return true
         }
         if shouldEmitLevel {
-            let reported = (!snapshot.isAEC && snapshot.isSpeaking && normalizedLevel < Self.noAECEchoGateThreshold) ? 0 : normalizedLevel
             snapshot.onLevel?(reported)
         }
 
         // 6. Resample mono Float32 -> 16kHz Int16 mono PCM
-        let outCapacity = AVAudioFrameCount((Double(frameCount) * sampleRateRatio).rounded(.up)) + 64
-        guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCapacity) else {
+        let converted = AudioPCMProcessor.convertMonoFloatToPCM16k(
+            monoBuffer: monoBuffer,
+            converter: converter,
+            targetFormat: targetFormat
+        )
+        if let err = converted.error {
+            Self.logger.error("AVAudioConverter 16kHz error: \(err.localizedDescription, privacy: .public)")
             return
         }
-
-        var consumed = false
-        var convertError: NSError?
-        let status = converterBox.converter.convert(to: outBuffer, error: &convertError) { _, outStatus in
-            if consumed {
-                outStatus.pointee = .noDataNow
-                return nil
-            }
-            consumed = true
-            outStatus.pointee = .haveData
-            return monoBuffer
-        }
-
-        guard status != .error, convertError == nil, outBuffer.frameLength > 0,
-              let int16Ptr = outBuffer.int16ChannelData?[0] else {
-            return
-        }
-
-        let rawPCM = Data(bytes: int16Ptr, count: Int(outBuffer.frameLength) * MemoryLayout<Int16>.size)
+        guard !converted.data.isEmpty else { return }
 
         // 7. Coalesce into fixed 50ms (1,600-byte) FIFO chunks
         let readyChunks = stateLock.withLock { state -> [Data] in
-            guard !state.isMuted else { return [] }
-            return state.accumulator.append(rawPCM)
+            guard !state.isMuted, state.captureSessionToken == sessionToken else { return [] }
+            return state.accumulator.append(converted.data)
         }
         for chunk in readyChunks {
             snapshot.onPCM?(chunk)
         }
     }
 
-    private func tearDownGraphLocked() {
+    // MARK: - Capture Health Watchdog & Automatic Dead-VPIO Fallback
+
+    private func startCaptureWatchdogTimerLocked(sessionToken: UInt64) {
+        stopCaptureWatchdogTimerLocked()
+        let timer = DispatchSource.makeTimerSource(queue: audioQueue)
+        timer.schedule(deadline: .now() + 1.0, repeating: 1.0, leeway: .milliseconds(150))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            let (stillValid, action, shouldStopTimer) = self.stateLock.withLock { state -> (Bool, CaptureHealthAction, Bool) in
+                guard state.isRunning, state.isCaptureActive, state.captureSessionToken == sessionToken else {
+                    return (false, .none, true)
+                }
+                if state.captureWatchdog.hasReceivedLiveSignal {
+                    return (true, .none, true)
+                }
+                let act = state.captureWatchdog.poll(isMuted: state.isMuted, uptime: now)
+                return (true, act, act == .fallbackToNonVPIO)
+            }
+            if !stillValid || shouldStopTimer {
+                self.stopCaptureWatchdogTimerLocked()
+            }
+            if stillValid && action != .none {
+                self.handleCaptureHealthActionLocked(action, sessionToken: sessionToken)
+            }
+        }
+        stateLock.withLock { $0.watchdogTimer = timer }
+        timer.resume()
+    }
+
+    private func stopCaptureWatchdogTimerLocked() {
+        let timer = stateLock.withLock { state -> DispatchSourceTimer? in
+            let t = state.watchdogTimer
+            state.watchdogTimer = nil
+            return t
+        }
+        timer?.cancel()
+    }
+
+    private func handleCaptureHealthAction(_ action: CaptureHealthAction, sessionToken: UInt64) {
+        audioQueue.async { [weak self] in
+            self?.handleCaptureHealthActionLocked(action, sessionToken: sessionToken)
+        }
+    }
+
+    private func handleCaptureHealthActionLocked(_ action: CaptureHealthAction, sessionToken: UInt64) {
+        let (isValid, deviceName, isAEC, onStatus) = stateLock.withLock { state in
+            (
+                state.isRunning && state.isCaptureActive && state.captureSessionToken == sessionToken,
+                state.activeInputDeviceName,
+                state.isAECActive,
+                state.onRuntimeStatusChanged
+            )
+        }
+        guard isValid else { return }
+
+        switch action {
+        case .none:
+            break
+
+        case .fallbackToNonVPIO:
+            Self.logger.warning(
+                "Dead VPIO capture detected (0 callbacks or continuous -120dB digital silence on device=\(deviceName ?? "default", privacy: .public)); auto-recovering with fresh non-VPIO AUHAL engine"
+            )
+            stateLock.withLock { $0.vpioDisabledForCurrentRoute = true }
+            tearDownGraphLocked(recreateEngine: true)
+            do {
+                let status = try configureAndStartBestGraphLocked()
+                installConfigurationChangeObserverLocked()
+                onStatus?(status)
+            } catch {
+                Self.logger.error("Dead-VPIO fallback failed: \(error.localizedDescription, privacy: .public)")
+                onStatus?(
+                    AudioDuplexStartStatus(
+                        isCaptureActive: false,
+                        isPlaybackActive: false,
+                        isAECActive: false,
+                        isOutputOnly: false,
+                        activeInputDeviceName: nil,
+                        warningMessage: L10n.t(
+                            "麦克风自动恢复失败：\(error.localizedDescription)",
+                            "Microphone recovery failed: \(error.localizedDescription)"
+                        ),
+                        recoveryAction: .openAudioSettings
+                    )
+                )
+            }
+
+        case .warnNoMicSignal:
+            let devLabel = deviceName ?? L10n.t("默认麦克风", "default microphone")
+            Self.logger.warning("No audio signal detected from input device '\(devLabel, privacy: .public)'")
+            onStatus?(
+                AudioDuplexStartStatus(
+                    isCaptureActive: true,
+                    isPlaybackActive: true,
+                    isAECActive: isAEC,
+                    isOutputOnly: false,
+                    activeInputDeviceName: deviceName,
+                    warningMessage: L10n.t(
+                        "未检测到「\(devLabel)」的麦克风输入信号，请检查耳机/麦克风或在设置中切换输入设备。",
+                        "No audio signal detected from \"\(devLabel)\" — check your mic or switch input in Settings."
+                    ),
+                    recoveryAction: .openAudioSettings
+                )
+            )
+
+        case .recoveredSignal:
+            Self.logger.info("Live audio signal recovered on device '\(deviceName ?? "default", privacy: .public)'")
+            let fallbackWarn: String? = (!isAEC && enableVoiceProcessing)
+                ? L10n.t(
+                    "当前音频设备不支持系统回声消除，已启用标准麦克风与防回声保护（建议佩戴耳机）。",
+                    "Hardware echo cancellation unavailable on this route — standard mic with echo gating active."
+                )
+                : nil
+            onStatus?(
+                AudioDuplexStartStatus(
+                    isCaptureActive: true,
+                    isPlaybackActive: true,
+                    isAECActive: isAEC,
+                    isOutputOnly: false,
+                    activeInputDeviceName: deviceName,
+                    warningMessage: fallbackWarn,
+                    recoveryAction: nil
+                )
+            )
+        }
+    }
+
+    private func tearDownGraphLocked(recreateEngine: Bool) {
+        removeConfigurationChangeObserverLocked()
+        stopCaptureWatchdogTimerLocked()
         cancelPreRollDrainLocked()
+
         playerNode.stop()
         playerNode.reset()
-        // Never touch `engine.inputNode` unless capture/tap was actually activated;
+
+        // Never touch `engine.inputNode` unless capture/tap/VPIO was actually activated;
         // accessing `engine.inputNode` lazily initializes the macOS HAL input unit even in output-only mode.
-        let shouldTouchInput = stateLock.withLock { state -> Bool in
-            let active = state.isCaptureActive || state.hasInputTapInstalled
+        let (shouldTouchInput, wasAEC) = stateLock.withLock { state -> (Bool, Bool) in
+            state.captureSessionToken &+= 1
+            let active = state.isCaptureActive || state.hasInputTapInstalled || state.isAECActive
+            let aec = state.isAECActive
             state.hasInputTapInstalled = false
-            return active
+            state.isCaptureActive = false
+            state.isPlaybackActive = false
+            state.isAECActive = false
+            state.isOutputOnly = false
+            return (active, aec)
         }
         if shouldTouchInput {
             engine.inputNode.removeTap(onBus: 0)
+            if wasAEC {
+                try? engine.inputNode.setVoiceProcessingEnabled(false)
+            }
         }
         engine.mainMixerNode.removeTap(onBus: 0)
         if engine.isRunning {
@@ -1036,15 +1685,23 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
         }
         engine.reset()
         outputConverter = nil
+
+        if recreateEngine {
+            // Allocate fresh AVAudioEngine + AVAudioPlayerNode so CoreAudio releases any AUVoiceProcessor
+            // aggregate device immediately and fallback/restart never inherits poisoned VPIO state!
+            engine = AVAudioEngine()
+            playerNode = AVAudioPlayerNode()
+        }
     }
 
     // MARK: - Route Change Recovery
 
-    private func installConfigurationChangeObserver() {
-        removeConfigurationChangeObserver()
+    private func installConfigurationChangeObserverLocked() {
+        removeConfigurationChangeObserverLocked()
+        let currentEngine = engine
         let observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange,
-            object: engine,
+            object: currentEngine,
             queue: nil
         ) { [weak self] _ in
             self?.scheduleGraphRestartAfterRouteChange()
@@ -1052,7 +1709,7 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
         stateLock.withLock { $0.configObserver = observer }
     }
 
-    private func removeConfigurationChangeObserver() {
+    private func removeConfigurationChangeObserverLocked() {
         let observer = stateLock.withLock { state -> NSObjectProtocol? in
             let obs = state.configObserver
             state.configObserver = nil
@@ -1070,11 +1727,19 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
     private func scheduleGraphRestartAfterRouteChange() {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            let (stillRunning, onStatus) = self.stateLock.withLock { ($0.isRunning, $0.onRuntimeStatusChanged) }
+            let (stillRunning, onStatus) = self.stateLock.withLock { state -> (Bool, (@Sendable (AudioDuplexStartStatus) -> Void)?) in
+                if state.isRunning {
+                    // Fresh route may support VPIO cleanly (e.g. AirPods removed -> MacBook Air built-in mic/speakers)
+                    state.vpioDisabledForCurrentRoute = false
+                }
+                return (state.isRunning, state.onRuntimeStatusChanged)
+            }
             guard stillRunning else { return }
-            self.tearDownGraphLocked()
+            Self.logger.info("AVAudioEngineConfigurationChange received — rebuilding audio graph on fresh engine")
+            self.tearDownGraphLocked(recreateEngine: true)
             do {
                 let status = try self.configureAndStartBestGraphLocked()
+                self.installConfigurationChangeObserverLocked()
                 onStatus?(status)
             } catch {
                 self.stateLock.withLock { state in
@@ -1102,7 +1767,7 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
             state.restartWorkItem?.cancel()
             state.restartWorkItem = work
         }
-        audioQueue.asyncAfter(deadline: .now() + 0.25, execute: work)
+        audioQueue.asyncAfter(deadline: .now() + 0.30, execute: work)
     }
 
     // MARK: - CoreAudio Device Helpers

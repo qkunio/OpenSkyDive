@@ -139,6 +139,7 @@ public enum VoiceInputMode: String, Sendable, Equatable, CaseIterable, Identifia
 /// Actionable recovery destination attached to non-fatal status banners.
 public enum NoticeRecoveryAction: String, Sendable, Equatable, CaseIterable, Identifiable {
     case openMicSettings
+    case openAudioSettings
     case openAccessibilitySettings
     case openScreenRecordingSettings
     case openSettingsAPIKey
@@ -149,6 +150,7 @@ public enum NoticeRecoveryAction: String, Sendable, Equatable, CaseIterable, Ide
     public var buttonTitle: String {
         switch self {
         case .openMicSettings: return L10n.t("开启麦克风权限", "Mic Settings")
+        case .openAudioSettings: return L10n.t("切换麦克风", "Switch Mic")
         case .openAccessibilitySettings: return L10n.t("开启辅助功能", "Fix Accessibility")
         case .openScreenRecordingSettings: return L10n.t("开启屏幕录制", "Screen Settings")
         case .openSettingsAPIKey: return L10n.t("配置 API 密钥", "Set API Key")

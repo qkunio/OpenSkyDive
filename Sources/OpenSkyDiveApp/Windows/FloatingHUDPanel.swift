@@ -335,13 +335,16 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
     }
 
     public func updateSizeFittingContent(animated: Bool = true) {
-        guard let hosting = hostingView else { return }
-        hosting.needsLayout = true
-        hosting.layoutSubtreeIfNeeded()
-        let fitting = hosting.fittingSize
-        if fitting.width > 10, fitting.height > 10 {
-            resizeKeepingTopPinned(to: fitting, animated: animated)
-        } else if lastRequestedContentSize.width > 10, lastRequestedContentSize.height > 10 {
+        guard !isResizingInProgress, let hosting = hostingView else { return }
+        // Avoid calling `layoutSubtreeIfNeeded()` re-entrantly if AppKit is already inside a layout pass.
+        if !hosting.inLiveResize {
+            let fitting = hosting.fittingSize
+            if fitting.width > 10, fitting.height > 10 {
+                resizeKeepingTopPinned(to: fitting, animated: animated)
+                return
+            }
+        }
+        if lastRequestedContentSize.width > 10, lastRequestedContentSize.height > 10 {
             resizeKeepingTopPinned(to: lastRequestedContentSize, animated: animated)
         }
     }
