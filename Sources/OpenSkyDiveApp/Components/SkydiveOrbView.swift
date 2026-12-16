@@ -245,9 +245,17 @@ public struct SkydiveOrbView: View {
     }
 
     public var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !needsAnimation)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            orbContent(time: t)
+        Group {
+            if needsAnimation {
+                TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: false)) { timeline in
+                    let t = timeline.date.timeIntervalSinceReferenceDate
+                    orbContent(time: t)
+                }
+            } else {
+                // Bypass TimelineView completely when idle/static so zero display-link ticks fire
+                // (prevents 24% idle CPU in static windows like Onboarding).
+                orbContent(time: 0)
+            }
         }
         .frame(width: size, height: size)
         .onChange(of: bargeInToken) { _, _ in
@@ -729,7 +737,8 @@ public struct SkydiveAppIconBadge: View {
                 )
                 .shadow(color: Color(red: 0.12, green: 0.35, blue: 0.75).opacity(0.18), radius: size * 0.14, x: 0, y: size * 0.06)
 
-            SkydiveOrbView(state: .idle, size: size * 0.76)
+            SkydiveOrbView(state: .idle, size: size * 0.76, isAnimationEnabled: false)
+                .allowsHitTesting(false)
         }
         .frame(width: size, height: size)
     }
@@ -768,25 +777,33 @@ public struct SkydiveWaveformView: View {
 
     public var body: some View {
         let totalWidth = barWidth * 4 + barSpacing * 3
-        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !isActive)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            let level = Double(inputAudioLevel)
-
-            // Zero-layout SwiftUI Canvas: eliminates 20-30Hz HStack layout invalidation inside Liquid Glass NSPanel.
-            Canvas { context, size in
-                let cornerRadius = barWidth * 0.5
-                for idx in 0..<4 {
-                    let h = barHeight(for: idx, time: t, level: level)
-                    let x = CGFloat(idx) * (barWidth + barSpacing)
-                    let y = (size.height - h) * 0.5
-                    let rect = CGRect(x: x, y: y, width: barWidth, height: h)
-                    let path = Path(roundedRect: rect, cornerRadius: cornerRadius, style: .continuous)
-                    context.fill(path, with: .color(tint))
+        Group {
+            if isActive {
+                TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: false)) { timeline in
+                    waveformCanvas(time: timeline.date.timeIntervalSinceReferenceDate, totalWidth: totalWidth)
                 }
+            } else {
+                waveformCanvas(time: 0, totalWidth: totalWidth)
             }
-            .frame(width: totalWidth, height: maxHeight)
         }
         .accessibilityHidden(true)
+    }
+
+    private func waveformCanvas(time t: TimeInterval, totalWidth: CGFloat) -> some View {
+        let level = Double(inputAudioLevel)
+        // Zero-layout SwiftUI Canvas: eliminates 20-30Hz HStack layout invalidation inside Liquid Glass NSPanel.
+        return Canvas { context, size in
+            let cornerRadius = barWidth * 0.5
+            for idx in 0..<4 {
+                let h = barHeight(for: idx, time: t, level: level)
+                let x = CGFloat(idx) * (barWidth + barSpacing)
+                let y = (size.height - h) * 0.5
+                let rect = CGRect(x: x, y: y, width: barWidth, height: h)
+                let path = Path(roundedRect: rect, cornerRadius: cornerRadius, style: .continuous)
+                context.fill(path, with: .color(tint))
+            }
+        }
+        .frame(width: totalWidth, height: maxHeight)
     }
 
     /// Evaluates OpenAI's verified `breathe-dot` 0.64s alternating cadence (`1.0 -> 2.25 -> 1.2 -> 1.64`)

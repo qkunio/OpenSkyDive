@@ -226,7 +226,21 @@ public struct SpatialOverlayView: View {
         let raw = denormalize(normalized, in: canvasSize)
         let halfW = estimatedWidth / 2 + 16
         let x = min(max(raw.x, halfW), max(halfW, canvasSize.width - halfW))
-        let y = min(max(raw.y, 88), max(88, canvasSize.height - 88))
+        var y = min(max(raw.y, 88), max(88, canvasSize.height - 88))
+
+        // Mirror InteractiveOverlayCardPanel's top-center HUD exclusion zone (menu bar ~30pt + 116pt HUD band + 18pt gap)
+        let estimatedHalfHeight: CGFloat = 56
+        let exclusionHalfW: CGFloat = 520 * 0.5
+        let exclusionMinX = canvasSize.width * 0.5 - exclusionHalfW
+        let exclusionMaxX = canvasSize.width * 0.5 + exclusionHalfW
+        let cardMinX = x - estimatedWidth * 0.5
+        let cardMaxX = x + estimatedWidth * 0.5
+        let hudBandBottomY: CGFloat = 30 + 116
+        if (y - estimatedHalfHeight) < hudBandBottomY && cardMaxX > exclusionMinX && cardMinX < exclusionMaxX {
+            let clearedCenterY = hudBandBottomY + 18 + estimatedHalfHeight
+            y = min(max(y, clearedCenterY), max(88, canvasSize.height - 88))
+        }
+
         return CGPoint(x: x, y: y)
     }
 
@@ -303,7 +317,8 @@ public struct SkydiveTextCardView: View {
                 cornerRadius: DesignTokens.Geometry.cardCornerRadius,
                 fillColor: baseFillColor,
                 borderColor: borderColor,
-                isCustomColor: isCustomColor
+                isCustomColor: isCustomColor,
+                preferDarkGlass: !OverlayColorResolver.rgba(from: card.backgroundColorHex).isLight
             )
             .overlay {
                 if card.didResize {
@@ -311,7 +326,8 @@ public struct SkydiveTextCardView: View {
                         .transition(.opacity)
                 }
             }
-            .shadow(color: DesignTokens.Colors.cardShadow, radius: 20, x: 0, y: 8)
+            .shadow(color: Color.black.opacity(0.06), radius: 2, x: 0, y: 1)
+            .shadow(color: DesignTokens.Colors.cardShadow, radius: 18, x: 0, y: 8)
             .animation(DesignTokens.Motion.springSnappy, value: card.backgroundColorHex)
             .animation(DesignTokens.Motion.springSnappy, value: card.fontSize)
             .animation(.easeOut(duration: 0.22), value: card.didResize)
@@ -411,7 +427,8 @@ public struct SkydiveChecklistCardView: View {
                 borderColor: DesignTokens.Colors.glassCardRim,
                 isCustomColor: false
             )
-            .shadow(color: DesignTokens.Colors.cardShadow, radius: 20, x: 0, y: 8)
+            .shadow(color: Color.black.opacity(0.06), radius: 2, x: 0, y: 1)
+            .shadow(color: DesignTokens.Colors.cardShadow, radius: 18, x: 0, y: 8)
 
             if let onDismiss, alwaysShowCloseOnHover {
                 Button(action: onDismiss) {

@@ -8,6 +8,14 @@ import SwiftUI
 /// button or gently drag floating cards out of the way without blocking clicks elsewhere on the desktop!
 @MainActor
 public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
+    /// Top-center HUD exclusion zone beneath the macOS menu bar / notch so floating cards
+    /// never collide with the Expanded Bar or Compact Cloud-Orb HUD.
+    private enum HUDExclusionZone {
+        static let topBandHeight: CGFloat = 116
+        static let horizontalWidth: CGFloat = 520
+        static let verticalGap: CGFloat = 18
+    }
+
     public let overlayID: UUID
     private var hostingView: NSHostingView<AnyView>?
     private var isProgrammaticMove: Bool = false
@@ -180,6 +188,12 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
         let screen = SpatialOverlayPanel.screen(for: displayID) ?? NSScreen.main ?? NSScreen.screens.first
         let screenFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let visible = screen?.visibleFrame ?? screenFrame
+        let safeTopBoundary: CGFloat
+        if let screen {
+            safeTopBoundary = min(visible.maxY, screenFrame.maxY - screen.safeAreaInsets.top)
+        } else {
+            safeTopBoundary = visible.maxY
+        }
         let padH = DesignTokens.Geometry.panelShadowPaddingH
         let padV = DesignTokens.Geometry.panelShadowPaddingV
         let margin: CGFloat = 14
@@ -187,7 +201,7 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
         let minX = visible.minX - padH + margin
         let maxX = max(minX, visible.maxX + padH - margin - w)
         let minY = visible.minY - padV + margin
-        let maxY = max(minY, visible.maxY + padV - margin - h)
+        let maxY = max(minY, safeTopBoundary + padV - margin - h)
 
         let target: NSRect
         if hasUserDragged && isVisible {
@@ -200,7 +214,25 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
             let cx = screenFrame.minX + (CGFloat(normalizedCenter.x) / 1000.0) * screenFrame.width
             let cy = screenFrame.maxY - (CGFloat(normalizedCenter.y) / 1000.0) * screenFrame.height
             let originX = min(max(cx - w / 2, minX), maxX)
-            let originY = min(max(cy - h / 2, minY), maxY)
+            var originY = min(max(cy - h / 2, minY), maxY)
+
+            // Enforce top-center HUD exclusion zone: if the card's visible top edge enters the top
+            // `116pt` band beneath the menu bar/notch AND horizontally overlaps the centered `520pt`
+            // HUD zone, push the card cleanly down below the HUD safe zone with an `18pt` breathing gap.
+            let cardMinX = originX + padH
+            let cardMaxX = originX + w - padH
+            let cardTopY = originY + h - padV
+            let exclusionHalfW = HUDExclusionZone.horizontalWidth * 0.5
+            let exclusionMinX = visible.midX - exclusionHalfW
+            let exclusionMaxX = visible.midX + exclusionHalfW
+            let hudBandBottomY = safeTopBoundary - HUDExclusionZone.topBandHeight
+
+            if cardTopY > hudBandBottomY && cardMaxX > exclusionMinX && cardMinX < exclusionMaxX {
+                let clearedCardTopY = hudBandBottomY - HUDExclusionZone.verticalGap
+                let pushedOriginY = clearedCardTopY + padV - h
+                originY = min(originY, max(minY, pushedOriginY))
+            }
+
             target = NSRect(x: originX, y: originY, width: w, height: h)
         }
 

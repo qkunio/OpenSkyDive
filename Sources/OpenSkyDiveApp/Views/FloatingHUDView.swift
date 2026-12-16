@@ -30,6 +30,7 @@ public struct FloatingHUDView: View {
     @State private var isBarHovered: Bool = false
     @State private var isCompactHovered: Bool = false
     @State private var isMicHovered: Bool = false
+    @State private var isDrawerIconHovered: Bool = false
     @State private var isFoldHovered: Bool = false
     @State private var isDrawerExpanded: Bool = false
     @State private var drawerTab: DrawerTab = .transcript
@@ -156,6 +157,14 @@ public struct FloatingHUDView: View {
         !orchestrator.transcriptHistory.isEmpty || !orchestrator.telemetryHistory.isEmpty
     }
 
+    /// Suppress the HUD live caption strip whenever any floating `overlay_text_card` is on screen
+    /// or the full Transcript/Activity drawer is expanded, eliminating duplicate stacked text boxes.
+    private var shouldShowLiveCaption: Bool {
+        visibleCaption != nil
+            && !isDrawerExpanded
+            && orchestrator.overlayState.textCards.isEmpty
+    }
+
     private var activeNoticeBanner: (message: String, action: NoticeRecoveryAction?, isError: Bool)? {
         if let notice = orchestrator.nonFatalNotice?.trimmingCharacters(in: .whitespacesAndNewlines),
            !notice.isEmpty {
@@ -173,6 +182,64 @@ public struct FloatingHUDView: View {
     // MARK: - Root Body
 
     public var body: some View {
+        // Top-anchored transparent canvas overlay guarantees content ALWAYS sits at exact `y == topPadding`
+        // and grows strictly downward without NSHostingView ever centering/clipping the top capsule.
+        Color.clear
+            .overlay(alignment: .top) {
+                hudContentStack
+                    .padding(.top, FloatingHUDPanel.LayoutMetrics.topPadding)
+                    .padding(.bottom, FloatingHUDPanel.LayoutMetrics.bottomPadding)
+                    .padding(.horizontal, FloatingHUDPanel.LayoutMetrics.horizontalPadding)
+                    .fixedSize()
+                    .onGeometryChange(for: CGSize.self) { proxy in
+                        proxy.size
+                    } action: { _, newSize in
+                        onContentSizeChanged(newSize)
+                    }
+            }
+            .ignoresSafeArea()
+            .onChange(of: orchestrator.hudMode) { _, newMode in
+                if newMode == .compactOrb {
+                    isTextFieldFocused = false
+                }
+            }
+            .onChange(of: orchestrator.latestTranscript) { _, newSnippet in
+                handleTranscriptUpdate(newSnippet)
+            }
+            .onChange(of: orchestrator.isModelSpeaking) { oldVal, newVal in
+                if oldVal && !newVal, let caption = visibleCaption, caption.role == .assistant {
+                    scheduleCaptionAutoFade(delaySeconds: 3.5)
+                }
+            }
+            .onChange(of: orchestrator.bargeInEventCount) { _, _ in
+                // Instant visual barge-in feedback: clear interrupted assistant caption immediately
+                if visibleCaption?.role == .assistant {
+                    captionDismissTask?.cancel()
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        visibleCaption = nil
+                    }
+                }
+            }
+            .onChange(of: orchestrator.lastErrorMessage) { _, newErr in
+                if newErr != dismissedErrorMessage {
+                    dismissedErrorMessage = nil
+                }
+            }
+            .onChange(of: orchestrator.lifecycleState.isSessionActive) { _, active in
+                if !active {
+                    captionDismissTask?.cancel()
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        visibleCaption = nil
+                    }
+                }
+            }
+            .onDisappear {
+                captionDismissTask?.cancel()
+                captionDismissTask = nil
+            }
+    }
+
+    private var hudContentStack: some View {
         VStack(spacing: 8) {
             Group {
                 switch orchestrator.hudMode {
@@ -196,8 +263,9 @@ public struct FloatingHUDView: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
-            // Sleek frosted-glass Live Caption chip (hidden while full transcript drawer is expanded)
-            if let caption = visibleCaption, !isDrawerExpanded {
+            // Sleek frosted-glass Live Caption chip (completely suppressed whenever any overlay_text_card
+            // is visible on screen or the full Transcript/Activity drawer is expanded)
+            if let caption = visibleCaption, shouldShowLiveCaption {
                 liveCaptionChip(snippet: caption)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -231,101 +299,42 @@ public struct FloatingHUDView: View {
         }
         .animation(DesignTokens.Motion.skydiveMorphSpring, value: isDrawerExpanded)
         .animation(DesignTokens.Motion.skydiveCrossfade, value: visibleCaption?.id)
+        .animation(DesignTokens.Motion.skydiveCrossfade, value: orchestrator.overlayState.textCards.isEmpty)
         .animation(DesignTokens.Motion.skydiveCrossfade, value: activeNoticeBanner?.message)
-        // Asymmetric transparent shadow padding: modest 8pt top (keeps bar ~12pt below menu bar/notch)
-        // and generous 24pt left/right/bottom so Liquid Glass drop shadows and hover `×` badges NEVER clip.
-        .padding(.top, FloatingHUDPanel.LayoutMetrics.topPadding)
-        .padding(.bottom, FloatingHUDPanel.LayoutMetrics.bottomPadding)
-        .padding(.horizontal, FloatingHUDPanel.LayoutMetrics.horizontalPadding)
-        .fixedSize()
-        .onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { _, newSize in
-            onContentSizeChanged(newSize)
-        }
-        // Always top-aligned inside the NSPanel so content grows strictly downward with zero upward shift.
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onChange(of: orchestrator.hudMode) { _, newMode in
-            if newMode == .compactOrb {
-                isTextFieldFocused = false
-            }
-        }
-        .onChange(of: orchestrator.latestTranscript) { _, newSnippet in
-            handleTranscriptUpdate(newSnippet)
-        }
-        .onChange(of: orchestrator.isModelSpeaking) { oldVal, newVal in
-            if oldVal && !newVal, let caption = visibleCaption, caption.role == .assistant {
-                scheduleCaptionAutoFade(delaySeconds: 3.5)
-            }
-        }
-        .onChange(of: orchestrator.bargeInEventCount) { _, _ in
-            // Instant visual barge-in feedback: clear interrupted assistant caption immediately
-            if visibleCaption?.role == .assistant {
-                captionDismissTask?.cancel()
-                withAnimation(.easeOut(duration: 0.14)) {
-                    visibleCaption = nil
-                }
-            }
-        }
-        .onChange(of: orchestrator.lastErrorMessage) { _, newErr in
-            if newErr != dismissedErrorMessage {
-                dismissedErrorMessage = nil
-            }
-        }
-        .onChange(of: orchestrator.lifecycleState.isSessionActive) { _, active in
-            if !active {
-                captionDismissTask?.cancel()
-                withAnimation(.easeOut(duration: 0.18)) {
-                    visibleCaption = nil
-                }
-            }
-        }
-        .onDisappear {
-            captionDismissTask?.cancel()
-            captionDismissTask = nil
-        }
     }
 
     // MARK: - State A (Idle Bar) & State B (Active `Talk or type` Bar)
 
     private var expandedCommandBarSection: some View {
-        VStack(spacing: 6) {
-            ZStack(alignment: .topLeading) {
-                expandedBarCapsule
-                    .contextMenu { hudContextMenuItems }
+        ZStack(alignment: .topLeading) {
+            expandedBarCapsule
+                .contextMenu { hudContextMenuItems }
 
-                // Subtle hover top-left circular `×` minimize button (minimizes without quitting)
-                Button(action: onMinimize) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(colorScheme == .dark ? Color.white : Color(red: 0.10, green: 0.14, blue: 0.22))
-                        .frame(width: 18, height: 18)
-                        .background(
-                            Circle()
-                                .fill(colorScheme == .dark ? Color(red: 0.20, green: 0.22, blue: 0.27) : Color.white.opacity(0.94))
-                        )
-                        .overlay(
-                            Circle()
-                                .strokeBorder(DesignTokens.Colors.pillBorder, lineWidth: 0.8)
-                        )
-                        .shadow(color: Color.black.opacity(0.18), radius: 4, x: 0, y: 1.5)
-                }
-                .buttonStyle(.plain)
-                .offset(x: -5, y: -5)
-                .opacity(isBarHovered ? 1.0 : 0.0)
-                .scaleEffect(isBarHovered ? 1.0 : 0.82)
-                .animation(.easeOut(duration: 0.14), value: isBarHovered)
-                .allowsHitTesting(isBarHovered)
-                .help(L10n.t("最小化 OpenSkyDive（按 \(orchestrator.activeGlobalHotkeyLabel) 随时呼出）", "Minimize OpenSkyDive (\(orchestrator.activeGlobalHotkeyLabel) to reopen)"))
+            // Subtle hover top-left circular `×` minimize button (minimizes without quitting)
+            Button(action: onMinimize) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(colorScheme == .dark ? Color.white : Color(red: 0.10, green: 0.14, blue: 0.22))
+                    .frame(width: 18, height: 18)
+                    .background(
+                        Circle()
+                            .fill(colorScheme == .dark ? Color(red: 0.20, green: 0.22, blue: 0.27) : Color.white.opacity(0.94))
+                    )
+                    .overlay(
+                        Circle()
+                            .strokeBorder(DesignTokens.Colors.pillBorder, lineWidth: 0.8)
+                    )
+                    .shadow(color: Color.black.opacity(0.18), radius: 4, x: 0, y: 1.5)
             }
-            .onHover { isBarHovered = $0 }
-
-            // Compact live presence strip beneath State B (or when drawer has history in idle)
-            if isTaskActive {
-                activeStatusSubPill
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
+            .buttonStyle(.plain)
+            .offset(x: -5, y: -5)
+            .opacity(isBarHovered ? 1.0 : 0.0)
+            .scaleEffect(isBarHovered ? 1.0 : 0.82)
+            .animation(.easeOut(duration: 0.14), value: isBarHovered)
+            .allowsHitTesting(isBarHovered)
+            .help(L10n.t("最小化 OpenSkyDive（按 \(orchestrator.activeGlobalHotkeyLabel) 随时呼出）", "Minimize OpenSkyDive (\(orchestrator.activeGlobalHotkeyLabel) to reopen)"))
         }
+        .onHover { isBarHovered = $0 }
     }
 
     @ViewBuilder
@@ -337,9 +346,17 @@ public struct FloatingHUDView: View {
         let placeholderText = isTaskActive
             ? L10n.t("说话或输入指令", "Talk or type")
             : L10n.t("操控这台 Mac", "Control computer")
+        let showInlineVisionDot = isTaskActive && orchestrator.isScreenStreaming
 
-        let content = HStack(spacing: 8) {
-            // Clean text input field (NO mini orb on the left — authentic Skydive silhouette!)
+        let content = HStack(spacing: 6) {
+            // Subtle 6pt cyan live-vision dot tucked inside the left edge ONLY while screen streaming is active
+            if showInlineVisionDot {
+                VisionLiveIndicatorDot(isActive: orchestrator.isHUDVisible, size: 6)
+                    .help(L10n.t("屏幕视觉实时传输中", "Screen vision live"))
+                    .transition(.opacity.combined(with: .scale(scale: 0.7)))
+            }
+
+            // Clean text input field (single sleek OpenAI Skydive capsule — no dangling sub-pill!)
             ZStack(alignment: .leading) {
                 if draftCommand.isEmpty {
                     Text(placeholderText)
@@ -389,15 +406,22 @@ public struct FloatingHUDView: View {
                     .controlSize(.small)
                     .scaleEffect(0.75)
                     .transition(.opacity)
+            } else if isTaskActive && orchestrator.lifecycleState == .yielded {
+                inlineResumeChip
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            } else if isTaskActive && orchestrator.lifecycleState == .awaitingConfirmation {
+                inlineConfirmingChip
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
 
             // State-exact right controls:
             // State A (Idle): hover-only subtle `•••` + single Mic button
-            // State B (Active): ONLY 4-bar Waveform (or mic.slash when muted) + solid circular Stop (■) + subtle fold button
+            // State B (Active): 4-bar Waveform (or mic.slash when muted) + solid circular Stop (■) + discreet drawer & fold toggles
             if isTaskActive {
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     activeBarMicControl
                     solidCircularStopButton(diameter: 28, squareSize: 9, useVoiceBarStyle: isVoiceBarActiveTint)
+                    activeBarDrawerButton(ink: primaryInk)
                     foldToCompactOrbButton(ink: primaryInk)
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.92)))
@@ -413,8 +437,8 @@ public struct FloatingHUDView: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.92)))
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 8)
+        .padding(.leading, showInlineVisionDot ? 11 : 16)
+        .padding(.trailing, 7)
         .frame(width: barWidth, height: barHeight)
 
         if isVoiceBarActiveTint {
@@ -491,6 +515,31 @@ public struct FloatingHUDView: View {
         )
     }
 
+    private func activeBarDrawerButton(ink: Color) -> some View {
+        Button {
+            withAnimation(DesignTokens.Motion.skydiveMorphSpring) {
+                isDrawerExpanded.toggle()
+            }
+        } label: {
+            Image(systemName: isDrawerExpanded ? "text.bubble.fill" : "text.bubble")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(ink.opacity((isDrawerExpanded || isDrawerIconHovered) ? 0.92 : 0.50))
+                .frame(width: 24, height: 24)
+                .background(
+                    Circle()
+                        .fill(ink.opacity(isDrawerExpanded ? 0.14 : (isDrawerIconHovered ? 0.10 : 0.0)))
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isDrawerIconHovered = $0 }
+        .help(
+            isDrawerExpanded
+                ? L10n.t("收起对话与操作记录", "Hide transcript & activity")
+                : L10n.t("展开对话与操作记录", "Show transcript & activity")
+        )
+    }
+
     private func foldToCompactOrbButton(ink: Color) -> some View {
         Button {
             withAnimation(DesignTokens.Motion.skydiveMorphSpring) {
@@ -528,43 +577,18 @@ public struct FloatingHUDView: View {
         .help(L10n.t("更多选项与设置", "More options & Settings"))
     }
 
-    // MARK: - Compact Status Sub-Pill (Shown Beneath State B When Active)
-
-    private var activeStatusSubPill: some View {
-        HStack(spacing: 7) {
-            VisionLiveIndicatorDot(isActive: orchestrator.isScreenStreaming, size: 6)
-                .help(
-                    orchestrator.isScreenStreaming
-                        ? L10n.t("屏幕视觉实时传输中", "Screen vision live")
-                        : L10n.t("屏幕视觉未传输", "Screen vision off")
-                )
-
-            presenceStateBadgeGlyph
-
-            Text(statusDisplayText)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(
-                    orchestrator.lifecycleState == .error
-                        ? DesignTokens.Colors.stateAbort
-                        : DesignTokens.Colors.compactPillText
-                )
-                .lineLimit(1)
+    private var inlineConfirmingChip: some View {
+        HStack(spacing: 3.5) {
+            Image(systemName: "checkmark.shield.fill")
+                .font(.system(size: 9.5, weight: .bold))
+            Text(L10n.t("待确认", "Confirm"))
+                .font(.system(size: 10.5, weight: .semibold))
                 .fixedSize(horizontal: true, vertical: false)
-                .contentTransition(.opacity)
-                .animation(DesignTokens.Motion.skydiveCrossfade, value: statusDisplayText)
-
-            if orchestrator.lifecycleState == .yielded {
-                inlineResumeChip
-            }
-
-            if hasDrawerContent || isTaskActive {
-                drawerChevronButton
-            }
         }
-        .padding(.leading, 9)
-        .padding(.trailing, 8)
-        .frame(height: 26)
-        .skydiveCompactPillSurface(cornerRadius: 13)
+        .foregroundStyle(Color.white)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(DesignTokens.Colors.stateWarn.opacity(0.92)))
     }
 
     // MARK: - State C: Compact Cloud-Orb HUD (`6-Puff Orb + Frosted Liquid Glass Pill`)
@@ -610,7 +634,7 @@ public struct FloatingHUDView: View {
 
             // Bottom: ~32pt Frosted Liquid Glass status capsule
             HStack(spacing: 7) {
-                VisionLiveIndicatorDot(isActive: orchestrator.isScreenStreaming, size: 6)
+                VisionLiveIndicatorDot(isActive: orchestrator.isScreenStreaming && orchestrator.isHUDVisible, size: 6)
                     .help(
                         orchestrator.isScreenStreaming
                             ? L10n.t("屏幕视觉实时传输中", "Screen vision live")
@@ -799,32 +823,35 @@ public struct FloatingHUDView: View {
         let isStreamingAssistant = snippet.role == .assistant
             && (snippet.isInterim || isSpeakingActive)
 
-        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+        return Group {
             if isUser {
                 Text(L10n.t("你：", "You: ") + snippet.text)
                     .font(.system(size: 12.5, weight: .regular))
                     .italic(snippet.isInterim)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
+            } else if isStreamingAssistant {
+                let bodyText = Text(snippet.text)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                let dotText = Text("●")
+                    .font(.system(size: 8.5, weight: .black))
+                    .foregroundStyle(DesignTokens.Colors.accentPrimary)
+                Text("\(bodyText) \(dotText)")
             } else {
-                HStack(alignment: .center, spacing: 5) {
-                    Text(snippet.text)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    if isStreamingAssistant {
-                        StreamingCursorDot(size: 7, color: DesignTokens.Colors.accentPrimary)
-                    }
-                }
+                Text(snippet.text)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .frame(maxWidth: 360, alignment: .leading)
+        .lineSpacing(3)
+        .lineLimit(4)
+        .truncationMode(.tail)
+        .multilineTextAlignment(.leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .frame(width: DesignTokens.Geometry.voiceBarWidth, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        .skydiveCompactPillSurface(cornerRadius: 14)
+        .skydiveCompactPillSurface(cornerRadius: 16)
         .onTapGesture {
             withAnimation(DesignTokens.Motion.skydiveMorphSpring) {
                 drawerTab = .transcript
@@ -1124,7 +1151,8 @@ public struct FloatingHUDView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .frame(maxWidth: 368, alignment: .leading)
+        .frame(width: DesignTokens.Geometry.voiceBarWidth, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .skydiveGlassSurface(
             in: RoundedRectangle(cornerRadius: 14, style: .continuous),
             tint: tintColor.opacity(colorScheme == .dark ? 0.24 : 0.14),
@@ -1139,6 +1167,18 @@ public struct FloatingHUDView: View {
     private var hudContextMenuItems: some View {
         Button(L10n.t("设置…", "Settings…")) {
             onOpenSettings()
+        }
+
+        if hasDrawerContent || isTaskActive {
+            Button(
+                isDrawerExpanded
+                    ? L10n.t("收起对话与操作记录", "Hide Transcript & Activity")
+                    : L10n.t("显示对话与操作记录", "Show Transcript & Activity")
+            ) {
+                withAnimation(DesignTokens.Motion.skydiveMorphSpring) {
+                    isDrawerExpanded.toggle()
+                }
+            }
         }
 
         if isTaskActive {

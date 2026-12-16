@@ -16,14 +16,16 @@ import SwiftUI
 @MainActor
 public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
     public enum LayoutMetrics {
-        /// Modest top padding inside the transparent NSPanel. Shadows fall downward (`y: +8..10`), so `8pt`
-        /// clears the hover `×` button (`y: -5`) while placing the visible bar `4 + 8 = 12pt`
-        /// cleanly beneath the macOS menu bar & notch.
-        public static let topPadding: CGFloat = 8
+        /// Transparent top buffer inside the NSPanel. Places the visible capsule & Compact Orb cleanly
+        /// `12pt` below the macOS menu bar / MacBook notch while giving full unclipped clearance for the
+        /// hover `×` badge (`y: -5`), Liquid Glass specular rim/glow, and Compact Orb atmospheric halo.
+        public static let topPadding: CGFloat = 12
         public static let bottomPadding: CGFloat = 24
         public static let horizontalPadding: CGFloat = 24
         /// Strict vertical clearance below `min(visibleFrame.maxY, frame.maxY - safeAreaInsets.top)`.
-        public static let topScreenMargin: CGFloat = 4
+        /// Combined with `topPadding` (`12pt`), the visible HUD top edge always sits cleanly `12pt`
+        /// beneath the menu bar / notch while `panel.frame.maxY` stays strictly outside the menu bar.
+        public static let topScreenMargin: CGFloat = 0
         /// Horizontal clearance between screen edge and visible HUD pill for `.topLeft` / `.topRight` anchors.
         public static let horizontalScreenMargin: CGFloat = 12
         /// Minimum bottom clearance from `screen.visibleFrame.minY`.
@@ -46,6 +48,7 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
     private var hostingView: NSHostingView<AnyView>?
     private var programmaticMoveCount: Int = 0
     private var isResizingInProgress: Bool = false
+    private var pendingResizeRequest: (size: CGSize, animated: Bool)?
     private var lastRequestedContentSize: CGSize = .zero
     private var lastReportedDisplayID: CGDirectDisplayID = 0
     private var dragSnapTask: Task<Void, Never>?
@@ -139,7 +142,9 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
             let hosting = NSHostingView(rootView: wrapped)
             hosting.wantsLayer = true
             hosting.layer?.backgroundColor = NSColor.clear.cgColor
-            hosting.sizingOptions = [.intrinsicContentSize]
+            // We manage exact top-pinned window sizing via `resizeKeepingTopPinned(to:)` driven by SwiftUI's
+            // `onGeometryChange`, so disable AppKit auto-resizing constraints that can fight `maxY` pinning.
+            hosting.sizingOptions = []
             hosting.autoresizingMask = [.width, .height]
             contentView = hosting
             hostingView = hosting
@@ -274,10 +279,14 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
     /// content (Welcome Card, live captions, transcript drawer, error pill) ALWAYS expands downward
     /// and NEVER pushes the HUD bar up into the macOS menu bar or display notch.
     public func resizeKeepingTopPinned(to targetSize: CGSize, animated: Bool = false) {
-        guard !isResizingInProgress else { return }
         let newWidth = ceil(targetSize.width)
         let newHeight = ceil(targetSize.height)
         guard newWidth > 10, newHeight > 10 else { return }
+
+        if isResizingInProgress {
+            pendingResizeRequest = (CGSize(width: newWidth, height: newHeight), animated)
+            return
+        }
 
         lastRequestedContentSize = CGSize(width: newWidth, height: newHeight)
 
@@ -332,20 +341,24 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
         isResizingInProgress = true
         applyFrame(target, animated: shouldAnimate, duration: 0.18)
         isResizingInProgress = false
+
+        if let pending = pendingResizeRequest {
+            pendingResizeRequest = nil
+            resizeKeepingTopPinned(to: pending.size, animated: pending.animated)
+        }
     }
 
     public func updateSizeFittingContent(animated: Bool = true) {
-        guard !isResizingInProgress, let hosting = hostingView else { return }
-        // Avoid calling `layoutSubtreeIfNeeded()` re-entrantly if AppKit is already inside a layout pass.
-        if !hosting.inLiveResize {
+        guard !isResizingInProgress else { return }
+        if lastRequestedContentSize.width > 10, lastRequestedContentSize.height > 10 {
+            resizeKeepingTopPinned(to: lastRequestedContentSize, animated: animated)
+            return
+        }
+        if let hosting = hostingView, !hosting.inLiveResize {
             let fitting = hosting.fittingSize
             if fitting.width > 10, fitting.height > 10 {
                 resizeKeepingTopPinned(to: fitting, animated: animated)
-                return
             }
-        }
-        if lastRequestedContentSize.width > 10, lastRequestedContentSize.height > 10 {
-            resizeKeepingTopPinned(to: lastRequestedContentSize, animated: animated)
         }
     }
 

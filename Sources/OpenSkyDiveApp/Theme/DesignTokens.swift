@@ -72,8 +72,8 @@ public enum DesignTokens {
         public static let pillBorder = adaptive(light: 0x0B1626, dark: 0xFFFFFF, lightAlpha: 0.12, darkAlpha: 0.16)
 
         // MARK: Frosted Glass Floating Cards (`glass annotations`)
-        public static let glassCardTint = adaptive(light: 0xFFFFFF, dark: 0x1A1C22, lightAlpha: 0.88, darkAlpha: 0.82)
-        public static let glassCardRim = adaptive(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.86, darkAlpha: 0.18)
+        public static let glassCardTint = adaptive(light: 0xFFFFFF, dark: 0x1A1C22, lightAlpha: 0.98, darkAlpha: 0.82)
+        public static let glassCardRim = adaptive(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.92, darkAlpha: 0.18)
 
         // MARK: Contextual Safety Popover (Exact Skydive Dark Charcoal `#1A1B1E`)
         public static let safetyPopoverBg = Color(red: 26.0 / 255.0, green: 27.0 / 255.0, blue: 30.0 / 255.0)
@@ -181,15 +181,15 @@ public struct SkydiveGlassSurface<S: InsettableShape>: ViewModifier {
                 .background(
                     ZStack {
                         shape.fill(.ultraThinMaterial)
-                        shape.fill(Color.white.opacity(0.76))
+                        shape.fill(Color.white.opacity(0.56))
                         if let fallbackGradient {
                             shape.fill(fallbackGradient)
                         } else {
-                            shape.fill(tint.opacity(0.45))
+                            shape.fill(tint.opacity(0.32))
                         }
                         shape.fill(
                             LinearGradient(
-                                colors: [Color.white.opacity(0.30), Color.white.opacity(0.02)],
+                                colors: [Color.white.opacity(0.18), Color.white.opacity(0.0)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
@@ -201,9 +201,9 @@ public struct SkydiveGlassSurface<S: InsettableShape>: ViewModifier {
                     ZStack {
                         shape
                             .inset(by: 0.5)
-                            .strokeBorder(rimColor.opacity(0.88), lineWidth: 1.0)
+                            .strokeBorder(rimColor.opacity(0.92), lineWidth: 1.0)
                         shape
-                            .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                            .strokeBorder(Color.black.opacity(0.085), lineWidth: 0.5)
                     }
                     .allowsHitTesting(false)
                 )
@@ -241,15 +241,16 @@ public struct SkydiveGlassSurface<S: InsettableShape>: ViewModifier {
     }
 }
 
-/// Applies Skydive's frosted glass surface to default white/dark floating cards (`glass annotations`),
-/// backing Light-Mode cards with a luminous frosted white material surface so dark primary & secondary text
-/// remain effortlessly readable over dark apps while preserving native `.glassEffect` elegance in Dark Mode
-/// and vivid translucent fills for custom voice colors (`green`, `red`, etc.).
+/// Applies Skydive's airy frosted glass surface to default white/dark floating cards (`glass annotations`),
+/// backing Light-Mode cards with `.ultraThinMaterial` + balanced ~`0.65` luminous white veil + crisp specular
+/// white hairline rim so floating cards feel genuinely translucent over bright & dark macOS backdrops while
+/// preserving razor-sharp text contrast, and native `.glassEffect` elegance in Dark Mode / dark cards.
 public struct SkydiveGlassCardSurface: ViewModifier {
     public let cornerRadius: CGFloat
     public let fillColor: Color
     public let borderColor: Color
     public let isCustomColor: Bool
+    public let preferDarkGlass: Bool
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -257,12 +258,14 @@ public struct SkydiveGlassCardSurface: ViewModifier {
         cornerRadius: CGFloat = DesignTokens.Geometry.cardCornerRadius,
         fillColor: Color,
         borderColor: Color,
-        isCustomColor: Bool
+        isCustomColor: Bool,
+        preferDarkGlass: Bool = false
     ) {
         self.cornerRadius = cornerRadius
         self.fillColor = fillColor
         self.borderColor = borderColor
         self.isCustomColor = isCustomColor
+        self.preferDarkGlass = preferDarkGlass
     }
 
     public func body(content: Content) -> some View {
@@ -272,7 +275,7 @@ public struct SkydiveGlassCardSurface: ViewModifier {
                 .background(
                     ZStack {
                         shape.fill(.ultraThinMaterial)
-                        shape.fill(fillColor.opacity(0.92))
+                        shape.fill(fillColor.opacity(0.90))
                     }
                     .clipShape(shape)
                 )
@@ -281,15 +284,15 @@ public struct SkydiveGlassCardSurface: ViewModifier {
                         .strokeBorder(borderColor, lineWidth: 1.0)
                         .allowsHitTesting(false)
                 )
-        } else if colorScheme == .light {
+        } else if colorScheme == .light && !preferDarkGlass {
             content
                 .background(
                     ZStack {
                         shape.fill(.ultraThinMaterial)
-                        shape.fill(fillColor.opacity(0.92))
+                        shape.fill(fillColor.opacity(0.65))
                         shape.fill(
                             LinearGradient(
-                                colors: [Color.white.opacity(0.18), Color.white.opacity(0.0)],
+                                colors: [Color.white.opacity(0.16), Color.white.opacity(0.0)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
@@ -301,9 +304,20 @@ public struct SkydiveGlassCardSurface: ViewModifier {
                     ZStack {
                         shape
                             .inset(by: 0.5)
-                            .strokeBorder(borderColor.opacity(0.90), lineWidth: 1.0)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(0.96),
+                                        borderColor.opacity(0.62),
+                                        Color.white.opacity(0.76)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 1.0
+                            )
                         shape
-                            .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                            .strokeBorder(Color.black.opacity(0.085), lineWidth: 0.5)
                     }
                     .allowsHitTesting(false)
                 )
@@ -469,14 +483,16 @@ public extension View {
         cornerRadius: CGFloat = DesignTokens.Geometry.cardCornerRadius,
         fillColor: Color = DesignTokens.Colors.glassCardTint,
         borderColor: Color = DesignTokens.Colors.glassCardRim,
-        isCustomColor: Bool = false
+        isCustomColor: Bool = false,
+        preferDarkGlass: Bool = false
     ) -> some View {
         modifier(
             SkydiveGlassCardSurface(
                 cornerRadius: cornerRadius,
                 fillColor: fillColor,
                 borderColor: borderColor,
-                isCustomColor: isCustomColor
+                isCustomColor: isCustomColor,
+                preferDarkGlass: preferDarkGlass
             )
         )
     }

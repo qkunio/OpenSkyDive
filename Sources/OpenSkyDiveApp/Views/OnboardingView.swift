@@ -84,7 +84,8 @@ public struct OnboardingView: View {
 
     private var heroHeader: some View {
         VStack(spacing: 7) {
-            SkydiveOrbView(state: .listening, size: 60, audioLevel: 0.24)
+            SkydiveOrbView(state: .idle, size: 60, isAnimationEnabled: false)
+                .allowsHitTesting(false)
 
             Text(L10n.t("你好，OpenSkyDive", "Meet OpenSkyDive"))
                 .font(.system(size: 21, weight: .bold))
