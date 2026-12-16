@@ -57,9 +57,13 @@ struct GeminiLiveProtocolTests {
         #expect(zhPrompt.contains("简体中文"))
         #expect(zhPrompt.contains("优先使用苹果邮件"))
         #expect(zhPrompt.contains("open_application"))
+        #expect(zhPrompt.contains("省略 `bg_color` 和 `text_color`"))
+        #expect(zhPrompt.contains("复用同一个 `id`"))
         let enPrompt = SystemPrompts.instruction(for: .act, tier: .fastest, responseStyle: .cardsOnly, customInstructions: "Use Apple Mail", language: .en)
         #expect(enPrompt.contains("Visual Cards Only"))
         #expect(enPrompt.contains("Use Apple Mail"))
+        #expect(enPrompt.contains("OMIT `bg_color` and `text_color` by default"))
+        #expect(enPrompt.contains("Reuse the same `id`"))
 
         // Tuned VAD parameters
         let rtInputCfg = try #require(setup["realtimeInputConfig"] as? [String: Any])

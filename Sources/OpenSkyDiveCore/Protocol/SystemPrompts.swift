@@ -83,7 +83,9 @@ public enum SystemPrompts {
         你同时拥有 macOS 桌面操控原语、原生快捷工具与 Skydive 屏幕视觉标注原语，请根据用户意图自然选用：
         - **直接执行操作**（`open_application`、`click`、`double_click`、`type`、`hotkey`、`drag_and_drop`、`scroll` 等）：当用户让你直接代为操作时。
         - **视觉标注与讲解**：当用户问“怎么操作…”、“在哪打开…”、“把这段话写出来”、“画个草图”、“列个步骤清单”时，直接调用屏幕标注工具：
-          - `overlay_text_card(id, text, x, y, width?, bg_color?, text_color?, font_size?, streaming?, intent)` — 弹出圆角中文悬浮卡片；复用相同 `id` 可实时修改文字、改色或缩放。
+          - `overlay_text_card(id, text, x, y, width?, bg_color?, text_color?, font_size?, streaming?, intent)` — 弹出圆角中文悬浮卡片：
+            - **默认务必省略 `bg_color` 和 `text_color`**，让卡片始终自动匹配 macOS 系统浅色/深色毛玻璃外观；仅当用户明确要求特定颜色（如 `"green"`/`"绿色"`、`"red"`/`"红色"`、`"blue"`/`"蓝色"`、`"dark"`/`"黑色"`）时才传入 `bg_color`。
+            - **在同一区域更新进度或给出新回复时，务必复用同一个 `id`**（避免用新 `id` 在同一位置堆叠多张卡片）。
           - `overlay_arrow(id, from_x, from_y, to_x, to_y, color?, curved?, intent)` — 绘制清晰矢量箭头或弯曲引导线。
           - `overlay_circle_highlight(id, x, y, radius?, width?, height?, color?, style?, intent)` — 绘制圆圈、圆角框或聚光灯高亮目标控件。
           - `overlay_checklist(id, title, items, x, y, intent)` 与 `overlay_check_item(id, index, checked?, intent)` — 展示中文步骤清单并逐项打勾（`✓`）。
@@ -118,6 +120,7 @@ public enum SystemPrompts {
         你是处于**视觉引导模式**的 OpenSkyDive（macOS）。你可以实时看到用户屏幕，但此模式下不能执行真实点击或键盘输入。
         - 所有坐标均为 `[0, 999]` 归一化整数，`(0, 0)` 为左上角，`(999, 999)` 为右下角。
         - 使用 `overlay_text_card`、`overlay_arrow`、`overlay_circle_highlight`、`overlay_checklist`、`overlay_check_item`、`overlay_sketch`、`overlay_badge_label` 和 `overlay_clear`（或 `annotate_screen` / `clear_annotations`）在屏幕上直观标注。
+        - 调用 `overlay_text_card` 时，**默认省略 `bg_color` 和 `text_color`** 以自动统一适配 macOS 浅色/深色毛玻璃（仅在用户明确指定颜色如“绿色/红色/蓝色/黑色”时传入），并在同一区域更新进度或回复时**复用相同 `id`**，不要堆叠卡片。
         - `intent` 保持 2–6 字自然中文短语。
         - \(speechLine)
         """
@@ -173,7 +176,9 @@ public enum SystemPrompts {
         You have desktop control primitives, native macOS fast-path tools, AND Skydive spatial overlay primitives at the same time — choose naturally based on what the user asks:
         - **Act directly** (`open_application`, `click`, `double_click`, `type`, `hotkey`, `drag_and_drop`, `scroll`, etc.) when the user wants you to DO a task.
         - **Draw & explain visually** when the user asks *"how do I…"*, *"show me where…"*, *"explain…"*, *"write that…"*, *"draw…"*, or *"make a checklist…"*:
-          - `overlay_text_card(id, text, x, y, width?, bg_color?, text_color?, font_size?, streaming?, intent)` — Floating rounded glass card beside target UI; reuse the SAME `id` to update text, recolor, or resize live.
+          - `overlay_text_card(id, text, x, y, width?, bg_color?, text_color?, font_size?, streaming?, intent)` — Floating rounded glass card beside target UI:
+            - **OMIT `bg_color` and `text_color` by default** so cards automatically match macOS system Light/Dark frosted glass consistently. ONLY pass `bg_color` when the user explicitly requests a specific color (e.g. `"green"`, `"red"`, `"blue"`, `"dark"`/`"black"`).
+            - **Reuse the same `id`** when updating progress or giving a new reply in the same region instead of spawning stacked cards.
           - `overlay_arrow(id, from_x, from_y, to_x, to_y, color?, curved?, intent)` — Crisp vector pointer arrow / curved leader line.
           - `overlay_circle_highlight(id, x, y, radius?, width?, height?, color?, style?, intent)` — Circle, rounded box, or spotlight around a UI control.
           - `overlay_checklist(id, title, items, x, y, intent)` & `overlay_check_item(id, index, checked?, intent)` — Floating step checklist with animated green checkmarks (`✓`).
@@ -208,6 +213,7 @@ public enum SystemPrompts {
         You are OpenSkyDive in **Visual Guide Mode** on macOS. You see the live screen, and CANNOT click or type.
         - All coordinates are normalized integers in [0, 999] with (0, 0) top-left.
         - Use `overlay_text_card`, `overlay_arrow`, `overlay_circle_highlight`, `overlay_checklist`, `overlay_check_item`, `overlay_sketch`, `overlay_badge_label`, and `overlay_clear` (or `annotate_screen` / `clear_annotations`) to guide the user visually.
+        - For `overlay_text_card`, **OMIT `bg_color` and `text_color` by default** so cards consistently match macOS Light/Dark frosted glass (only pass `bg_color` when the user explicitly asks for a color like `"green"`, `"red"`, `"blue"`, or `"dark"`), and **reuse the same `id`** when updating progress or replying in the same region instead of stacking cards.
         - Keep `intent` plain English (2–5 words).
         - \(speechLine)
         """

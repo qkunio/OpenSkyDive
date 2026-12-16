@@ -21,39 +21,77 @@ public struct OverlayRGBA: Sendable, Equatable {
         0.2126 * red + 0.7152 * green + 0.0722 * blue
     }
 
+    public var chroma: Double {
+        max(red, green, blue) - min(red, green, blue)
+    }
+
+    public var saturation: Double {
+        let maxComponent = max(red, green, blue)
+        guard maxComponent > 0 else { return 0 }
+        return chroma / maxComponent
+    }
+
     public var isLight: Bool {
         relativeLuminance > 0.52
+    }
+
+    /// True for whites, blacks, charcoals, and very low-saturation neutral grays/slates
+    /// (e.g. `#FFFFFF`, `#000000`, `#111318`, `#1A1B1E`, `#1E1E1E`, `#202124`, `#222222`, `#2C2C2E`, `#333333`).
+    public var isNeutralAchromatic: Bool {
+        chroma <= 0.095 || (relativeLuminance < 0.18 && chroma <= 0.12)
     }
 }
 
 public enum OverlayColorResolver {
-    private static let namedHexMap: [String: String] = [
-        "white": "#FFFFFF",
-        "light": "#F8FAFC",
-        "snow": "#FFFFFF",
-        "black": "#111318",
-        "dark": "#181A1F",
-        "charcoal": "#1A1B1E",
-        "gray": "#6B7280",
-        "grey": "#6B7280",
-        "green": "#34C759",
-        "emerald": "#22C55E",
-        "mint": "#34D399",
-        "red": "#FF3B30",
-        "crimson": "#EF4444",
-        "blue": "#2FA4FF",
-        "sky": "#38BDF8",
-        "cyan": "#22D3EE",
-        "cobalt": "#2563EB",
-        "indigo": "#6366F1",
-        "purple": "#A855F7",
-        "violet": "#8B5CF6",
-        "pink": "#EC4899",
-        "magenta": "#EC4899",
-        "orange": "#FF9500",
-        "amber": "#F59E0B",
-        "yellow": "#FACC15"
+    public static let systemAdaptiveNeutralHex = "#FFFFFF"
+    public static let systemAdaptiveLightInkHex = "#111318"
+
+    private static let chromaticNamedColors: [(name: String, hex: String)] = [
+        ("emerald", "#22C55E"),
+        ("green", "#34C759"),
+        ("mint", "#34D399"),
+        ("crimson", "#EF4444"),
+        ("red", "#FF3B30"),
+        ("cobalt", "#2563EB"),
+        ("blue", "#2FA4FF"),
+        ("sky", "#38BDF8"),
+        ("cyan", "#22D3EE"),
+        ("indigo", "#6366F1"),
+        ("purple", "#A855F7"),
+        ("violet", "#8B5CF6"),
+        ("magenta", "#EC4899"),
+        ("pink", "#EC4899"),
+        ("orange", "#FF9500"),
+        ("amber", "#F59E0B"),
+        ("yellow", "#FACC15"),
+        ("绿色", "#34C759"),
+        ("红色", "#FF3B30"),
+        ("蓝色", "#2FA4FF"),
+        ("黄色", "#FACC15"),
+        ("橙色", "#FF9500"),
+        ("紫色", "#A855F7"),
+        ("粉色", "#EC4899")
     ]
+
+    private static let neutralNamedColors: [(name: String, hex: String)] = [
+        ("charcoal", "#1A1B1E"),
+        ("black", "#111318"),
+        ("dark", "#181A1F"),
+        ("grey", "#6B7280"),
+        ("gray", "#6B7280"),
+        ("white", "#FFFFFF"),
+        ("light", "#F8FAFC"),
+        ("snow", "#FFFFFF"),
+        ("黑色", "#111318"),
+        ("深色", "#181A1F"),
+        ("暗色", "#181A1F"),
+        ("白色", "#FFFFFF"),
+        ("灰色", "#6B7280")
+    ]
+
+    private static let exactNamedHexMap: [String: String] = Dictionary(
+        uniqueKeysWithValues: chromaticNamedColors + neutralNamedColors
+    )
 
     /// Normalizes a hex string or voice color name (e.g. `"green"`, `"red"`, `"#34C759"`) to `#RRGGBB`.
     public static func normalizeHex(_ raw: String?, default defaultHex: String) -> String {
@@ -61,12 +99,16 @@ public enum OverlayColorResolver {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return defaultHex }
 
-        if let mapped = namedHexMap[trimmed] {
+        if let mapped = exactNamedHexMap[trimmed] {
             return mapped
         }
 
-        // Check partial voice descriptors like "bright green" or "dark blue"
-        for (name, hex) in namedHexMap where trimmed.contains(name) {
+        // Check partial voice descriptors deterministically: chromatic colors before neutral modifiers
+        // so phrases like "dark blue" or "light green" resolve to blue/green instead of dark/light.
+        for (name, hex) in chromaticNamedColors where trimmed.contains(name) {
+            return hex
+        }
+        for (name, hex) in neutralNamedColors where trimmed.contains(name) {
             return hex
         }
 
@@ -94,8 +136,208 @@ public enum OverlayColorResolver {
         return OverlayRGBA(red: r, green: g, blue: b, alpha: alpha)
     }
 
+    public static func isNeutralAchromaticHex(_ raw: String) -> Bool {
+        rgba(from: raw).isNeutralAchromatic
+    }
+
     public static func recommendedTextHex(forBackgroundHex bgHex: String) -> String {
-        rgba(from: bgHex).isLight ? "#111318" : "#FFFFFF"
+        rgba(from: bgHex).isLight ? systemAdaptiveLightInkHex : "#FFFFFF"
+    }
+
+    /// Returns `true` only when the user's recent utterance explicitly asks for a dark or black color.
+    public static func userExplicitlyRequestedDarkColor(in utterance: String) -> Bool {
+        let trimmed = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+
+        let zhKeywords = ["黑", "深色", "暗色", "暗黑", "炭黑"]
+        if zhKeywords.contains(where: { trimmed.contains($0) }) {
+            return true
+        }
+
+        let enTokens: Set<String> = ["black", "dark", "darker", "charcoal", "obsidian", "noir"]
+        let words = trimmed
+            .lowercased()
+            .split { !$0.isLetter && !$0.isNumber }
+            .map(String.init)
+        return words.contains { enTokens.contains($0) }
+    }
+
+    /// Resolves card fill/ink colors and whether the card uses system-adaptive Light/Dark neutral frosted glass.
+    /// - Vivid colors (`green`, `red`, `blue`, `#16A34A`, etc.) always apply immediately.
+    /// - Dark/black colors apply when the user explicitly asked for dark/black.
+    /// - Omitted or unrequested neutral dark/charcoal/gray/white colors normalize to system-adaptive neutral glass.
+    public static func resolveCardColors(
+        rawBackground: String?,
+        rawText: String?,
+        existingBackground: String? = nil,
+        existingText: String? = nil,
+        existingUsesSystemAdaptiveGlass: Bool? = nil,
+        userExplicitlyRequestedDark: Bool
+    ) -> (backgroundColorHex: String, textColorHex: String, usesSystemAdaptiveGlass: Bool) {
+        let trimmedBG = rawBackground?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasBG = (trimmedBG?.isEmpty == false)
+        let trimmedText = rawText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasText = (trimmedText?.isEmpty == false)
+
+        guard hasBG, let bgInput = trimmedBG else {
+            if let existingBG = existingBackground,
+               let existingTxt = existingText,
+               let existingAdaptive = existingUsesSystemAdaptiveGlass {
+                let resolvedTxt: String
+                if hasText, let textInput = trimmedText {
+                    let parsed = normalizeHex(textInput, default: existingTxt)
+                    resolvedTxt = (existingAdaptive && isNeutralAchromaticHex(parsed))
+                        ? systemAdaptiveLightInkHex
+                        : parsed
+                } else {
+                    resolvedTxt = existingTxt
+                }
+                return (existingBG, resolvedTxt, existingAdaptive)
+            }
+
+            let resolvedTxt: String
+            if hasText, let textInput = trimmedText {
+                let parsed = normalizeHex(textInput, default: systemAdaptiveLightInkHex)
+                resolvedTxt = isNeutralAchromaticHex(parsed) ? systemAdaptiveLightInkHex : parsed
+            } else {
+                resolvedTxt = systemAdaptiveLightInkHex
+            }
+            return (systemAdaptiveNeutralHex, resolvedTxt, true)
+        }
+
+        let normalizedBG = normalizeHex(bgInput, default: systemAdaptiveNeutralHex)
+        let bgRGBA = rgba(from: normalizedBG)
+
+        // 1. Vivid / chromatic color steering always applies immediately.
+        if !bgRGBA.isNeutralAchromatic {
+            let fallbackInk = recommendedTextHex(forBackgroundHex: normalizedBG)
+            let resolvedTxt = (hasText && trimmedText != nil)
+                ? normalizeHex(trimmedText, default: fallbackInk)
+                : fallbackInk
+            return (normalizedBG, resolvedTxt, false)
+        }
+
+        // 2. Explicit user request for a dark/black card honors the dark fill & light contrast ink.
+        if !bgRGBA.isLight && userExplicitlyRequestedDark {
+            let fallbackInk = recommendedTextHex(forBackgroundHex: normalizedBG)
+            let resolvedTxt = (hasText && trimmedText != nil)
+                ? normalizeHex(trimmedText, default: fallbackInk)
+                : fallbackInk
+            return (normalizedBG, resolvedTxt, false)
+        }
+
+        // 3. Unrequested neutral dark/charcoal/gray/white normalizes to system-adaptive neutral glass.
+        let resolvedTxt: String
+        if hasText, let textInput = trimmedText {
+            let parsed = normalizeHex(textInput, default: systemAdaptiveLightInkHex)
+            resolvedTxt = isNeutralAchromaticHex(parsed) ? systemAdaptiveLightInkHex : parsed
+        } else {
+            resolvedTxt = systemAdaptiveLightInkHex
+        }
+        return (systemAdaptiveNeutralHex, resolvedTxt, true)
+    }
+}
+
+// MARK: - Anti-Overlap Card Layout Helpers
+
+public struct OverlayPanelLayoutItem: Sendable, Equatable {
+    public let id: UUID
+    public let frame: CGRect
+    public let isFixed: Bool
+
+    public init(id: UUID, frame: CGRect, isFixed: Bool = false) {
+        self.id = id
+        self.frame = frame
+        self.isFixed = isFixed
+    }
+}
+
+public enum OverlayCardLayoutResolver {
+    /// Returns `true` if two normalized card origins occupy an overlapping screen region or
+    /// both land in the top-center reply zone beneath the floating HUD.
+    public static func normalizedCardsOverlap(_ a: NormalizedPoint, _ b: NormalizedPoint) -> Bool {
+        let dx = abs(a.x - b.x)
+        let dy = abs(a.y - b.y)
+        if dx < 180 && dy < 140 {
+            return true
+        }
+        let aInTopCenter = a.y < 320 && abs(a.x - 500) < 220
+        let bInTopCenter = b.y < 320 && abs(b.x - 500) < 220
+        return aInTopCenter && bInTopCenter
+    }
+
+    /// Final screen-space anti-overlap pass (in Cocoa coordinates where `y` increases upward).
+    /// Preserves older / user-dragged panels and pushes any overlapping newer panel cleanly below
+    /// existing panels with `verticalGap` breathing space between their visible card edges,
+    /// clamped within `[minOriginY, maxFrameTopY - frame.height]`.
+    public static func resolveNonOverlappingFrames(
+        items: [OverlayPanelLayoutItem],
+        paddingH: CGFloat,
+        paddingV: CGFloat,
+        minOriginY: CGFloat,
+        maxFrameTopY: CGFloat,
+        verticalGap: CGFloat = 14
+    ) -> [UUID: CGRect] {
+        func visibleRect(of outer: CGRect) -> CGRect {
+            let insetX = min(paddingH, max(0, outer.width * 0.5 - 1))
+            let insetY = min(paddingV, max(0, outer.height * 0.5 - 1))
+            return outer.insetBy(dx: insetX, dy: insetY)
+        }
+
+        // Fixed (user-dragged) panels anchor first; remaining panels follow chronological order.
+        let ordered = items.filter(\.isFixed) + items.filter { !$0.isFixed }
+        var placedVisibleRects: [CGRect] = []
+        var resolved: [UUID: CGRect] = [:]
+
+        for item in ordered {
+            if item.isFixed {
+                resolved[item.id] = item.frame
+                placedVisibleRects.append(visibleRect(of: item.frame))
+                continue
+            }
+
+            var candidate = item.frame
+            let allowedMinOriginY = minOriginY
+            let allowedMaxOriginY = max(minOriginY, maxFrameTopY - candidate.height)
+
+            let maxIterations = max(1, placedVisibleRects.count + 2)
+            for _ in 0..<maxIterations {
+                let candVis = visibleRect(of: candidate)
+                let intersecting = placedVisibleRects.filter { $0.intersects(candVis) }
+                guard !intersecting.isEmpty else { break }
+
+                // Push cleanly below the lowest intersecting panel with `verticalGap` between visible edges.
+                let lowestBlockerMinY = intersecting.map(\.minY).min() ?? candVis.minY
+                let desiredVisibleTopY = lowestBlockerMinY - verticalGap
+                let pushedOriginY = desiredVisibleTopY + paddingV - candidate.height
+                let clampedBelowOriginY = min(max(pushedOriginY, allowedMinOriginY), allowedMaxOriginY)
+
+                if clampedBelowOriginY < candidate.origin.y - 0.5 {
+                    candidate.origin.y = clampedBelowOriginY
+                    continue
+                }
+
+                // If bottom screen boundary prevented clearing below, try placing cleanly above.
+                let highestBlockerMaxY = intersecting.map(\.maxY).max() ?? candVis.maxY
+                let aboveOriginY = highestBlockerMaxY + verticalGap - paddingV
+                if aboveOriginY <= allowedMaxOriginY + 0.5 {
+                    var aboveCandidate = candidate
+                    aboveCandidate.origin.y = min(max(aboveOriginY, allowedMinOriginY), allowedMaxOriginY)
+                    let aboveVis = visibleRect(of: aboveCandidate)
+                    let aboveOverlaps = placedVisibleRects.filter { $0.intersects(aboveVis) }.count
+                    if aboveOverlaps < intersecting.count {
+                        candidate = aboveCandidate
+                        continue
+                    }
+                }
+                break
+            }
+
+            resolved[item.id] = candidate
+            placedVisibleRects.append(visibleRect(of: candidate))
+        }
+
+        return resolved
     }
 }
 
@@ -110,6 +352,7 @@ public struct OverlayTextCard: Sendable, Equatable, Identifiable {
     public var normalizedWidth: Int?
     public var backgroundColorHex: String
     public var textColorHex: String
+    public var usesSystemAdaptiveGlass: Bool
     public var fontSize: Int
     public var isStreaming: Bool
     public var didResize: Bool
@@ -124,6 +367,7 @@ public struct OverlayTextCard: Sendable, Equatable, Identifiable {
         normalizedWidth: Int? = nil,
         backgroundColorHex: String = "#FFFFFF",
         textColorHex: String = "#111318",
+        usesSystemAdaptiveGlass: Bool? = nil,
         fontSize: Int = 16,
         isStreaming: Bool = false,
         didResize: Bool = false,
@@ -135,8 +379,17 @@ public struct OverlayTextCard: Sendable, Equatable, Identifiable {
         self.text = text
         self.normalizedOrigin = normalizedOrigin
         self.normalizedWidth = normalizedWidth.map { max(120, min($0, 820)) }
-        self.backgroundColorHex = OverlayColorResolver.normalizeHex(backgroundColorHex, default: "#FFFFFF")
-        self.textColorHex = OverlayColorResolver.normalizeHex(textColorHex, default: "#111318")
+        let normalizedBG = OverlayColorResolver.normalizeHex(
+            backgroundColorHex,
+            default: OverlayColorResolver.systemAdaptiveNeutralHex
+        )
+        self.backgroundColorHex = normalizedBG
+        self.textColorHex = OverlayColorResolver.normalizeHex(
+            textColorHex,
+            default: OverlayColorResolver.systemAdaptiveLightInkHex
+        )
+        self.usesSystemAdaptiveGlass = usesSystemAdaptiveGlass
+            ?? (normalizedBG == OverlayColorResolver.systemAdaptiveNeutralHex || normalizedBG == "#F8FAFC")
         self.fontSize = max(12, min(fontSize, 48))
         self.isStreaming = isStreaming
         self.didResize = didResize

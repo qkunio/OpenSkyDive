@@ -1612,8 +1612,8 @@ public final class OpenSkyDiveOrchestrator {
                 text: trimmed,
                 point: NormalizedPoint(x: 500, y: 210),
                 width: 340,
-                bgColor: "#FFFFFF",
-                textColor: "#111318",
+                bgColor: nil,
+                textColor: nil,
                 fontSize: 16,
                 streaming: true
             )
@@ -2595,6 +2595,34 @@ public final class OpenSkyDiveOrchestrator {
 
     // MARK: - Overlay Upsert Helpers
 
+    private func recentUserUtteranceText() -> String {
+        guard let lastUserIndex = transcriptHistory.lastIndex(where: { $0.role == .user }) else {
+            return ""
+        }
+        var startIndex = lastUserIndex
+        while startIndex > 0 && transcriptHistory[startIndex - 1].role == .user {
+            startIndex -= 1
+        }
+        return transcriptHistory[startIndex...lastUserIndex]
+            .map(\.text)
+            .joined(separator: " ")
+    }
+
+    private func removeOverlappingTextCards(near origin: NormalizedPoint, excludingKey: String?) {
+        let removedIDs = overlayState.textCards.compactMap { existing -> UUID? in
+            if let excludingKey, existing.key == excludingKey { return nil }
+            return OverlayCardLayoutResolver.normalizedCardsOverlap(existing.normalizedOrigin, origin)
+                ? existing.id
+                : nil
+        }
+        guard !removedIDs.isEmpty else { return }
+        let removedSet = Set(removedIDs)
+        for id in removedIDs {
+            resizeMarqueeTasks.removeValue(forKey: id)?.cancel()
+        }
+        overlayState.textCards.removeAll { removedSet.contains($0.id) }
+    }
+
     private func applyOverlayTextCard(
         id: String,
         text: String?,
@@ -2605,24 +2633,32 @@ public final class OpenSkyDiveOrchestrator {
         fontSize: Int?,
         streaming: Bool?
     ) {
+        let userRequestedDark = OverlayColorResolver.userExplicitlyRequestedDarkColor(
+            in: recentUserUtteranceText()
+        )
+
         if let idx = overlayState.textCards.firstIndex(where: { $0.key == id }) {
             var existing = overlayState.textCards[idx]
             let prevWidth = existing.normalizedWidth
             let prevFont = existing.fontSize
+            let prevOrigin = existing.normalizedOrigin
 
             if let text { existing.text = text }
             if let point { existing.normalizedOrigin = point }
             if let width { existing.normalizedWidth = max(120, min(width, 820)) }
-            if let bgColor {
-                let normalizedBG = OverlayColorResolver.normalizeHex(bgColor, default: existing.backgroundColorHex)
-                existing.backgroundColorHex = normalizedBG
-                if textColor == nil {
-                    existing.textColorHex = OverlayColorResolver.recommendedTextHex(forBackgroundHex: normalizedBG)
-                }
-            }
-            if let textColor {
-                existing.textColorHex = OverlayColorResolver.normalizeHex(textColor, default: existing.textColorHex)
-            }
+
+            let resolvedColors = OverlayColorResolver.resolveCardColors(
+                rawBackground: bgColor,
+                rawText: textColor,
+                existingBackground: existing.backgroundColorHex,
+                existingText: existing.textColorHex,
+                existingUsesSystemAdaptiveGlass: existing.usesSystemAdaptiveGlass,
+                userExplicitlyRequestedDark: userRequestedDark
+            )
+            existing.backgroundColorHex = resolvedColors.backgroundColorHex
+            existing.textColorHex = resolvedColors.textColorHex
+            existing.usesSystemAdaptiveGlass = resolvedColors.usesSystemAdaptiveGlass
+
             if let fontSize {
                 existing.fontSize = max(12, min(fontSize, 48))
             }
@@ -2637,27 +2673,40 @@ public final class OpenSkyDiveOrchestrator {
             }
             overlayState.textCards[idx] = existing
 
+            if point != nil && existing.normalizedOrigin != prevOrigin {
+                removeOverlappingTextCards(near: existing.normalizedOrigin, excludingKey: id)
+            }
+
             if sizeChanged {
                 scheduleResizeMarqueeClear(for: existing.id)
             }
         } else {
-            let bgHex = OverlayColorResolver.normalizeHex(bgColor, default: "#FFFFFF")
-            let txtHex = textColor != nil
-                ? OverlayColorResolver.normalizeHex(textColor, default: "#111318")
-                : OverlayColorResolver.recommendedTextHex(forBackgroundHex: bgHex)
+            let origin = point ?? NormalizedPoint(x: 500, y: 220)
+            removeOverlappingTextCards(near: origin, excludingKey: nil)
+
+            let resolvedColors = OverlayColorResolver.resolveCardColors(
+                rawBackground: bgColor,
+                rawText: textColor,
+                existingBackground: nil,
+                existingText: nil,
+                existingUsesSystemAdaptiveGlass: nil,
+                userExplicitlyRequestedDark: userRequestedDark
+            )
             let card = OverlayTextCard(
                 key: id,
                 text: text ?? "",
-                normalizedOrigin: point ?? NormalizedPoint(x: 500, y: 220),
+                normalizedOrigin: origin,
                 normalizedWidth: width,
-                backgroundColorHex: bgHex,
-                textColorHex: txtHex,
+                backgroundColorHex: resolvedColors.backgroundColorHex,
+                textColorHex: resolvedColors.textColorHex,
+                usesSystemAdaptiveGlass: resolvedColors.usesSystemAdaptiveGlass,
                 fontSize: fontSize ?? 16,
                 isStreaming: streaming ?? false
             )
             overlayState.textCards.append(card)
             if overlayState.textCards.count > 10 {
-                overlayState.textCards.removeFirst()
+                let evicted = overlayState.textCards.removeFirst()
+                resizeMarqueeTasks.removeValue(forKey: evicted.id)?.cancel()
             }
         }
     }

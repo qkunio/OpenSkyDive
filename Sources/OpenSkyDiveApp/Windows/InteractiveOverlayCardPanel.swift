@@ -17,6 +17,10 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
     }
 
     public let overlayID: UUID
+    internal private(set) var naturalFrame: NSRect = .zero
+    internal var isUserDragged: Bool { hasUserDragged }
+    internal var onNaturalFrameChanged: (() -> Void)?
+
     private var hostingView: NSHostingView<AnyView>?
     private var isProgrammaticMove: Bool = false
     private var isResizing: Bool = false
@@ -75,6 +79,7 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
     public func windowDidMove(_ notification: Notification) {
         if !isProgrammaticMove && isVisible {
             hasUserDragged = true
+            naturalFrame = frame
         }
     }
 
@@ -173,6 +178,17 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
         }
     }
 
+    internal func applyResolvedFrame(_ target: NSRect) {
+        if abs(frame.origin.x - target.origin.x) > 0.5
+            || abs(frame.origin.y - target.origin.y) > 0.5
+            || abs(frame.width - target.width) > 0.5
+            || abs(frame.height - target.height) > 0.5 {
+            isProgrammaticMove = true
+            setFrame(target, display: true)
+            isProgrammaticMove = false
+        }
+    }
+
     private func applyFrame(
         for contentSize: CGSize,
         normalizedCenter: NormalizedPoint,
@@ -180,7 +196,6 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
     ) {
         guard !isResizing else { return }
         isResizing = true
-        defer { isResizing = false }
 
         let w = max(140, ceil(contentSize.width))
         let h = max(84, ceil(contentSize.height))
@@ -236,13 +251,18 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
             target = NSRect(x: originX, y: originY, width: w, height: h)
         }
 
-        if abs(frame.origin.x - target.origin.x) > 0.5
-            || abs(frame.origin.y - target.origin.y) > 0.5
-            || abs(frame.width - target.width) > 0.5
-            || abs(frame.height - target.height) > 0.5 {
-            isProgrammaticMove = true
-            setFrame(target, display: true)
-            isProgrammaticMove = false
+        let naturalChanged = abs(naturalFrame.origin.x - target.origin.x) > 0.5
+            || abs(naturalFrame.origin.y - target.origin.y) > 0.5
+            || abs(naturalFrame.width - target.width) > 0.5
+            || abs(naturalFrame.height - target.height) > 0.5
+        naturalFrame = target
+        if naturalChanged || onNaturalFrameChanged == nil {
+            applyResolvedFrame(target)
+        }
+        isResizing = false
+
+        if naturalChanged {
+            onNaturalFrameChanged?()
         }
     }
 }
@@ -286,7 +306,10 @@ public final class InteractiveOverlayCardCoordinator {
     private var panelsByID: [UUID: InteractiveOverlayCardPanel] = [:]
     private var lastTextCardsByID: [UUID: OverlayTextCard] = [:]
     private var lastChecklistsByID: [UUID: OverlayChecklist] = [:]
+    private var activeOrderedIDs: [UUID] = []
     private var lastDisplayID: CGDirectDisplayID = 0
+    private var isSyncing: Bool = false
+    private var isResolvingOverlaps: Bool = false
 
     public init() {}
 
@@ -296,11 +319,15 @@ public final class InteractiveOverlayCardCoordinator {
         displayID: CGDirectDisplayID = CGMainDisplayID(),
         onDismiss: @escaping (UUID) -> Void
     ) {
+        isSyncing = true
+        defer { isSyncing = false }
+
         let displayChanged = (lastDisplayID != displayID)
         let screen = SpatialOverlayPanel.screen(for: displayID) ?? NSScreen.main ?? NSScreen.screens.first
         let screenWidth = screen?.frame.width ?? 1440
 
         var activeIDs = Set<UUID>()
+        var anyLayoutDirty = displayChanged
 
         for card in textCards {
             activeIDs.insert(card.id)
@@ -309,6 +336,7 @@ public final class InteractiveOverlayCardCoordinator {
             let needsUpdate = (existingPanel == nil) || (previousCard != card) || displayChanged
 
             if needsUpdate {
+                anyLayoutDirty = true
                 let maxWidth: CGFloat = card.normalizedWidth.map {
                     max(180, min((CGFloat($0) / 1000.0) * screenWidth, 540))
                 } ?? 300
@@ -324,6 +352,9 @@ public final class InteractiveOverlayCardCoordinator {
                         rootView: view,
                         maxContentWidth: maxWidth
                     )
+                    created.onNaturalFrameChanged = { [weak self] in
+                        self?.handlePanelNaturalFrameChanged()
+                    }
                     panelsByID[card.id] = created
                     return created
                 }()
@@ -345,6 +376,7 @@ public final class InteractiveOverlayCardCoordinator {
             let needsUpdate = (existingPanel == nil) || (previousChecklist != checklist) || displayChanged
 
             if needsUpdate {
+                anyLayoutDirty = true
                 let maxWidth = SkydiveChecklistCardView.maxCardWidth
                 let view = SkydiveChecklistCardView(
                     checklist: checklist,
@@ -357,6 +389,9 @@ public final class InteractiveOverlayCardCoordinator {
                         rootView: view,
                         maxContentWidth: maxWidth
                     )
+                    created.onNaturalFrameChanged = { [weak self] in
+                        self?.handlePanelNaturalFrameChanged()
+                    }
                     panelsByID[checklist.id] = created
                     return created
                 }()
@@ -373,6 +408,9 @@ public final class InteractiveOverlayCardCoordinator {
 
         // Remove stale panels & diff cache entries
         let staleIDs = panelsByID.keys.filter { !activeIDs.contains($0) }
+        if !staleIDs.isEmpty {
+            anyLayoutDirty = true
+        }
         for id in staleIDs {
             panelsByID[id]?.orderOut(nil)
             panelsByID.removeValue(forKey: id)
@@ -380,7 +418,105 @@ public final class InteractiveOverlayCardCoordinator {
             lastChecklistsByID.removeValue(forKey: id)
         }
 
+        // Chronological order across all active cards & checklists so newer panels yield cleanly below older ones.
+        var orderedRefs: [(id: UUID, createdAt: Date, index: Int)] = []
+        orderedRefs.reserveCapacity(textCards.count + checklists.count)
+        for (i, card) in textCards.enumerated() {
+            orderedRefs.append((card.id, card.createdAt, i))
+        }
+        let checklistOffset = textCards.count
+        for (i, checklist) in checklists.enumerated() {
+            orderedRefs.append((checklist.id, checklist.createdAt, checklistOffset + i))
+        }
+        orderedRefs.sort { lhs, rhs in
+            if lhs.createdAt != rhs.createdAt {
+                return lhs.createdAt < rhs.createdAt
+            }
+            return lhs.index < rhs.index
+        }
+        let updatedOrder = orderedRefs.map(\.id)
+        if updatedOrder != activeOrderedIDs {
+            activeOrderedIDs = updatedOrder
+            anyLayoutDirty = true
+        }
+
         lastDisplayID = displayID
+
+        if anyLayoutDirty {
+            resolvePanelOverlaps(displayID: displayID)
+        }
+    }
+
+    private func handlePanelNaturalFrameChanged() {
+        guard !isSyncing, !isResolvingOverlaps else { return }
+        let displayID = lastDisplayID != 0 ? lastDisplayID : CGMainDisplayID()
+        resolvePanelOverlaps(displayID: displayID)
+    }
+
+    /// Final anti-overlap pass across all active card/checklist frames (after HUD-exclusion clamping):
+    /// if any two separate card frames still intersect, automatically push the newer card cleanly below
+    /// the existing frame with a `14pt` gap (clamped within visible screen).
+    private func resolvePanelOverlaps(displayID: CGDirectDisplayID) {
+        guard !isResolvingOverlaps else { return }
+
+        if activeOrderedIDs.count <= 1 {
+            if let soleID = activeOrderedIDs.first,
+               let panel = panelsByID[soleID],
+               !panel.isUserDragged,
+               panel.naturalFrame.width > 10 {
+                isResolvingOverlaps = true
+                defer { isResolvingOverlaps = false }
+                panel.applyResolvedFrame(panel.naturalFrame)
+            }
+            return
+        }
+
+        isResolvingOverlaps = true
+        defer { isResolvingOverlaps = false }
+
+        let screen = SpatialOverlayPanel.screen(for: displayID) ?? NSScreen.main ?? NSScreen.screens.first
+        let screenFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let visible = screen?.visibleFrame ?? screenFrame
+        let safeTopBoundary: CGFloat
+        if let screen {
+            safeTopBoundary = min(visible.maxY, screenFrame.maxY - screen.safeAreaInsets.top)
+        } else {
+            safeTopBoundary = visible.maxY
+        }
+
+        let padH = DesignTokens.Geometry.panelShadowPaddingH
+        let padV = DesignTokens.Geometry.panelShadowPaddingV
+        let margin: CGFloat = 14
+        let minOriginY = visible.minY - padV + margin
+        let maxFrameTopY = safeTopBoundary + padV - margin
+
+        let layoutItems: [OverlayPanelLayoutItem] = activeOrderedIDs.compactMap { id in
+            guard let panel = panelsByID[id] else { return nil }
+            let baseFrame = panel.isUserDragged
+                ? panel.frame
+                : (panel.naturalFrame.width > 10 ? panel.naturalFrame : panel.frame)
+            return OverlayPanelLayoutItem(
+                id: id,
+                frame: baseFrame,
+                isFixed: panel.isUserDragged
+            )
+        }
+
+        let resolved = OverlayCardLayoutResolver.resolveNonOverlappingFrames(
+            items: layoutItems,
+            paddingH: padH,
+            paddingV: padV,
+            minOriginY: minOriginY,
+            maxFrameTopY: maxFrameTopY,
+            verticalGap: 14
+        )
+
+        for id in activeOrderedIDs {
+            guard let panel = panelsByID[id],
+                  !panel.isUserDragged,
+                  let target = resolved[id] else { continue }
+            panel.applyResolvedFrame(target)
+        }
     }
 
     public func dismissAll() {
@@ -390,6 +526,7 @@ public final class InteractiveOverlayCardCoordinator {
         panelsByID.removeAll()
         lastTextCardsByID.removeAll()
         lastChecklistsByID.removeAll()
+        activeOrderedIDs.removeAll()
         lastDisplayID = 0
     }
 }

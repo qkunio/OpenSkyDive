@@ -263,11 +263,8 @@ public struct SkydiveTextCardView: View {
     public let alwaysShowCloseOnHover: Bool
     public let onDismiss: (() -> Void)?
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered: Bool = false
-
-    private static let neutralGlassHexes: Set<String> = [
-        "#FFFFFF", "#F8FAFC", "#141416", "#111318", "#181A1F", "#1A1B1E", "#1A1C22"
-    ]
 
     public init(
         card: OverlayTextCard,
@@ -281,21 +278,48 @@ public struct SkydiveTextCardView: View {
         self.onDismiss = onDismiss
     }
 
+    private var isSystemAdaptiveNeutral: Bool {
+        card.usesSystemAdaptiveGlass
+    }
+
     private var isCustomColor: Bool {
-        !Self.neutralGlassHexes.contains(card.backgroundColorHex.uppercased())
+        if isSystemAdaptiveNeutral { return false }
+        return !OverlayColorResolver.rgba(from: card.backgroundColorHex).isNeutralAchromatic
+    }
+
+    private var preferDarkGlass: Bool {
+        if isSystemAdaptiveNeutral {
+            return colorScheme == .dark
+        }
+        return !OverlayColorResolver.rgba(from: card.backgroundColorHex).isLight
     }
 
     private var baseFillColor: Color {
+        if isSystemAdaptiveNeutral {
+            return colorScheme == .dark
+                ? Color(red: 26.0 / 255.0, green: 28.0 / 255.0, blue: 34.0 / 255.0)
+                : Color.white
+        }
         let rgba = OverlayColorResolver.rgba(from: card.backgroundColorHex)
         return Color(red: rgba.red, green: rgba.green, blue: rgba.blue)
     }
 
     private var inkColor: Color {
         let rgba = OverlayColorResolver.rgba(from: card.textColorHex)
+        if isSystemAdaptiveNeutral && rgba.isNeutralAchromatic {
+            return colorScheme == .dark
+                ? Color(red: 244.0 / 255.0, green: 245.0 / 255.0, blue: 248.0 / 255.0)
+                : Color(red: 17.0 / 255.0, green: 19.0 / 255.0, blue: 24.0 / 255.0)
+        }
         return Color(red: rgba.red, green: rgba.green, blue: rgba.blue)
     }
 
     private var borderColor: Color {
+        if isSystemAdaptiveNeutral {
+            return colorScheme == .dark
+                ? Color.white.opacity(0.18)
+                : Color.white.opacity(0.68)
+        }
         let bg = OverlayColorResolver.rgba(from: card.backgroundColorHex)
         if isCustomColor {
             return bg.isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.22)
@@ -318,7 +342,7 @@ public struct SkydiveTextCardView: View {
                 fillColor: baseFillColor,
                 borderColor: borderColor,
                 isCustomColor: isCustomColor,
-                preferDarkGlass: !OverlayColorResolver.rgba(from: card.backgroundColorHex).isLight
+                preferDarkGlass: preferDarkGlass
             )
             .overlay {
                 if card.didResize {
@@ -329,6 +353,7 @@ public struct SkydiveTextCardView: View {
             .shadow(color: Color.black.opacity(0.06), radius: 2, x: 0, y: 1)
             .shadow(color: DesignTokens.Colors.cardShadow, radius: 18, x: 0, y: 8)
             .animation(DesignTokens.Motion.springSnappy, value: card.backgroundColorHex)
+            .animation(DesignTokens.Motion.springSnappy, value: card.usesSystemAdaptiveGlass)
             .animation(DesignTokens.Motion.springSnappy, value: card.fontSize)
             .animation(.easeOut(duration: 0.22), value: card.didResize)
 

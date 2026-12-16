@@ -485,6 +485,8 @@ struct CoordinateAndPrimitivesTests {
     func overlayColorResolution() {
         #expect(OverlayColorResolver.normalizeHex("green", default: "#FFFFFF") == "#34C759")
         #expect(OverlayColorResolver.normalizeHex("bright red", default: "#FFFFFF") == "#FF3B30")
+        #expect(OverlayColorResolver.normalizeHex("dark blue", default: "#FFFFFF") == "#2FA4FF")
+        #expect(OverlayColorResolver.normalizeHex("light green", default: "#FFFFFF") == "#34C759")
         #expect(OverlayColorResolver.normalizeHex("#0f8", default: "#FFFFFF") == "#00FF88")
         #expect(OverlayColorResolver.normalizeHex("34c759", default: "#FFFFFF") == "#34C759")
         #expect(OverlayColorResolver.normalizeHex("not-a-color", default: "#123456") == "#123456")
@@ -493,6 +495,74 @@ struct CoordinateAndPrimitivesTests {
         #expect(OverlayColorResolver.recommendedTextHex(forBackgroundHex: "#34C759") == "#111318")
         #expect(OverlayColorResolver.recommendedTextHex(forBackgroundHex: "#1A1B1E") == "#FFFFFF")
         #expect(OverlayColorResolver.recommendedTextHex(forBackgroundHex: "#2563EB") == "#FFFFFF")
+
+        // Neutral achromatic detection for unrequested dark/gray/white colors vs vivid colors
+        for neutral in ["#FFFFFF", "#000000", "#111318", "#1A1B1E", "#1E1E1E", "#202124", "#222222", "#2C2C2E", "#333333", "#6B7280"] {
+            #expect(OverlayColorResolver.isNeutralAchromaticHex(neutral) == true, "Expected neutral for \(neutral)")
+        }
+        for vivid in ["green", "#16A34A", "red", "blue", "yellow", "orange", "purple", "pink"] {
+            #expect(OverlayColorResolver.isNeutralAchromaticHex(vivid) == false, "Expected chromatic for \(vivid)")
+        }
+
+        // User dark-color intent detection
+        #expect(OverlayColorResolver.userExplicitlyRequestedDarkColor(in: "把卡片改成黑色") == true)
+        #expect(OverlayColorResolver.userExplicitlyRequestedDarkColor(in: "换成深色背景") == true)
+        #expect(OverlayColorResolver.userExplicitlyRequestedDarkColor(in: "用暗色卡片") == true)
+        #expect(OverlayColorResolver.userExplicitlyRequestedDarkColor(in: "make it dark") == true)
+        #expect(OverlayColorResolver.userExplicitlyRequestedDarkColor(in: "change card to black") == true)
+        #expect(OverlayColorResolver.userExplicitlyRequestedDarkColor(in: "在 GitHub 搜索 OpenSkyDive") == false)
+        #expect(OverlayColorResolver.userExplicitlyRequestedDarkColor(in: "Change card to green") == false)
+    }
+
+    @Test("OverlayCardLayoutResolver pushes overlapping panels cleanly below with 14pt gap and preserves side-by-side panels")
+    func overlayCardFrameAntiOverlapPass() {
+        let padH: CGFloat = 28
+        let padV: CGFloat = 28
+        let minOriginY: CGFloat = 0 - padV + 14
+        let maxFrameTopY: CGFloat = 875 + padV - 14
+
+        // Two stacked panels at top-center after HUD clamping
+        let olderID = UUID()
+        let newerID = UUID()
+        let thirdID = UUID()
+        let sideID = UUID()
+
+        // Visible rects: older=[570..870, 661..741], newer=[570..870, 641..741], third=[570..870, 651..741]
+        let olderFrame = CGRect(x: 542, y: 633, width: 356, height: 136)
+        let newerFrame = CGRect(x: 542, y: 613, width: 356, height: 156)
+        let thirdFrame = CGRect(x: 542, y: 623, width: 356, height: 146)
+        let sideFrame = CGRect(x: 1000, y: 633, width: 356, height: 136)
+
+        let resolved = OverlayCardLayoutResolver.resolveNonOverlappingFrames(
+            items: [
+                OverlayPanelLayoutItem(id: olderID, frame: olderFrame),
+                OverlayPanelLayoutItem(id: newerID, frame: newerFrame),
+                OverlayPanelLayoutItem(id: thirdID, frame: thirdFrame),
+                OverlayPanelLayoutItem(id: sideID, frame: sideFrame)
+            ],
+            paddingH: padH,
+            paddingV: padV,
+            minOriginY: minOriginY,
+            maxFrameTopY: maxFrameTopY,
+            verticalGap: 14
+        )
+
+        let rOlder = resolved[olderID]!.insetBy(dx: padH, dy: padV)
+        let rNewer = resolved[newerID]!.insetBy(dx: padH, dy: padV)
+        let rThird = resolved[thirdID]!.insetBy(dx: padH, dy: padV)
+        let rSide = resolved[sideID]!.insetBy(dx: padH, dy: padV)
+
+        // Older & side-by-side panel keep their exact original frames
+        #expect(resolved[olderID] == olderFrame)
+        #expect(resolved[sideID] == sideFrame)
+
+        // Newer panel sits cleanly 14pt below older panel, third sits 14pt below newer panel
+        #expect(!rOlder.intersects(rNewer))
+        #expect(!rNewer.intersects(rThird))
+        #expect(!rOlder.intersects(rThird))
+        #expect(!rOlder.intersects(rSide))
+        #expect(abs((rOlder.minY - rNewer.maxY) - 14.0) < 0.01)
+        #expect(abs((rNewer.minY - rThird.maxY) - 14.0) < 0.01)
     }
 
     @Test("L10n.resolve follows system language (zh* -> .zh, all others -> .en) with OPENSKYDIVE_LANG env override")

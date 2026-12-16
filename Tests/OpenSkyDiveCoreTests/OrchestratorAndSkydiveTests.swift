@@ -1217,4 +1217,206 @@ struct OrchestratorAndSkydiveTests {
         }
         #expect(orch.nonFatalNoticeAction == .openAccessibilitySettings)
     }
+
+    // MARK: - Unified Adaptive Card Glass & Anti-Overlap Card Placement
+
+    @Test("Unrequested dark bg_color normalizes to system-adaptive neutral glass; explicit user dark request and vivid colors are honored")
+    func overlayCardAdaptiveGlassAndExplicitColorSteering() async throws {
+        let (orch, _, _, _, _, _, _) = makeHarness()
+
+        // 1. User issues an ordinary non-color command; Gemini improvises dark charcoal `#1A1B1E` + white ink.
+        //    MUST normalize to system-adaptive neutral glass (`#FFFFFF`, `#111318`, usesSystemAdaptiveGlass == true).
+        await orch.handleLiveEvent(.inputTranscript("帮我在 GitHub 搜索 OpenSkyDive", isInterim: false))
+        await orch.handleLiveEvent(.toolCalls([
+            GeminiFunctionCall(id: "c_dark_unreq_1", name: "overlay_text_card", args: [
+                "id": .string("reply_1"),
+                "text": .string("已为您在 GitHub 搜索框中输入并搜索 OpenSkyDive。"),
+                "x": .int(500), "y": .int(210),
+                "bg_color": .string("#1A1B1E"),
+                "text_color": .string("#FFFFFF"),
+                "intent": .string("显示搜索结果")
+            ])
+        ]))
+
+        for _ in 0..<40 {
+            if orch.overlayState.textCards.first?.key == "reply_1" { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        let card1 = try #require(orch.overlayState.textCards.first)
+        #expect(card1.backgroundColorHex == "#FFFFFF")
+        #expect(card1.textColorHex == "#111318")
+        #expect(card1.usesSystemAdaptiveGlass == true)
+
+        // Updating with another unrequested dark gray (`#202124`) stays system-adaptive neutral glass.
+        await orch.handleLiveEvent(.toolCalls([
+            GeminiFunctionCall(id: "c_dark_unreq_2", name: "overlay_text_card", args: [
+                "id": .string("reply_1"),
+                "text": .string("搜索完成。"),
+                "bg_color": .string("#202124"),
+                "intent": .string("更新搜索结果")
+            ])
+        ]))
+
+        for _ in 0..<40 {
+            if orch.overlayState.textCards.first?.text == "搜索完成。" { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        let card2 = try #require(orch.overlayState.textCards.first)
+        #expect(card2.backgroundColorHex == "#FFFFFF")
+        #expect(card2.textColorHex == "#111318")
+        #expect(card2.usesSystemAdaptiveGlass == true)
+
+        // 2. Explicit Chinese user request ("把卡片改成黑色") -> MUST honor dark card color & white ink!
+        await orch.handleLiveEvent(.inputTranscript("把卡片改成黑色", isInterim: false))
+        await orch.handleLiveEvent(.outputTranscript("好的，已将卡片改为黑色。"))
+        await orch.handleLiveEvent(.toolCalls([
+            GeminiFunctionCall(id: "c_dark_zh", name: "overlay_text_card", args: [
+                "id": .string("reply_1"),
+                "bg_color": .string("#1A1B1E"),
+                "intent": .string("卡片改为黑色")
+            ])
+        ]))
+
+        for _ in 0..<40 {
+            if orch.overlayState.textCards.first?.backgroundColorHex == "#1A1B1E" { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        let darkCardZH = try #require(orch.overlayState.textCards.first)
+        #expect(darkCardZH.backgroundColorHex == "#1A1B1E")
+        #expect(darkCardZH.textColorHex == "#FFFFFF")
+        #expect(darkCardZH.usesSystemAdaptiveGlass == false)
+
+        // 3. Explicit English user request ("make it dark") on a fresh card -> MUST honor dark color!
+        await orch.handleLiveEvent(.inputTranscript("make it dark", isInterim: false))
+        await orch.handleLiveEvent(.toolCalls([
+            GeminiFunctionCall(id: "c_dark_en", name: "overlay_text_card", args: [
+                "id": .string("reply_en_dark"),
+                "text": .string("Dark card as requested."),
+                "x": .int(500), "y": .int(210),
+                "bg_color": .string("#202124"),
+                "intent": .string("Make card dark")
+            ])
+        ]))
+
+        for _ in 0..<40 {
+            if orch.overlayState.textCards.first?.key == "reply_en_dark" { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        let darkCardEN = try #require(orch.overlayState.textCards.first)
+        #expect(darkCardEN.backgroundColorHex == "#202124")
+        #expect(darkCardEN.textColorHex == "#FFFFFF")
+        #expect(darkCardEN.usesSystemAdaptiveGlass == false)
+
+        // 4. Subsequent unrelated user turn does NOT carry over dark intent; vivid colors STILL apply immediately.
+        await orch.handleLiveEvent(.inputTranscript("Open Notes", isInterim: false))
+        await orch.handleLiveEvent(.toolCalls([
+            GeminiFunctionCall(id: "c_green_name", name: "overlay_text_card", args: [
+                "id": .string("reply_en_dark"),
+                "bg_color": .string("green"),
+                "intent": .string("Style card green")
+            ])
+        ]))
+
+        for _ in 0..<40 {
+            if orch.overlayState.textCards.first?.backgroundColorHex == "#34C759" { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        let greenCard = try #require(orch.overlayState.textCards.first)
+        #expect(greenCard.backgroundColorHex == "#34C759")
+        #expect(greenCard.textColorHex == "#111318")
+        #expect(greenCard.usesSystemAdaptiveGlass == false)
+
+        await orch.handleLiveEvent(.toolCalls([
+            GeminiFunctionCall(id: "c_green_hex", name: "overlay_text_card", args: [
+                "id": .string("reply_en_dark"),
+                "bg_color": .string("#16A34A"),
+                "intent": .string("Style emerald green")
+            ])
+        ]))
+
+        for _ in 0..<40 {
+            if orch.overlayState.textCards.first?.backgroundColorHex == "#16A34A" { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        let emeraldCard = try #require(orch.overlayState.textCards.first)
+        #expect(emeraldCard.backgroundColorHex == "#16A34A")
+        #expect(emeraldCard.usesSystemAdaptiveGlass == false)
+    }
+
+    @Test("Overlapping overlay_text_card calls with different IDs replace cleanly while distinct side-by-side cards coexist")
+    func overlayTextCardAntiOverlapReplacementAndSideBySide() async throws {
+        let (orch, _, _, _, _, _, _) = makeHarness()
+
+        // 1. Two cards with DIFFERENT IDs near the same region (top-center) MUST replace cleanly (`count == 1`)!
+        await orch.handleLiveEvent(.toolCalls([
+            GeminiFunctionCall(id: "ov_1", name: "overlay_text_card", args: [
+                "id": .string("status_old"),
+                "text": .string("正在打开 GitHub…"),
+                "x": .int(500), "y": .int(200),
+                "intent": .string("显示进度")
+            ])
+        ]))
+        for _ in 0..<40 {
+            if orch.overlayState.textCards.first?.key == "status_old" { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        #expect(orch.overlayState.textCards.count == 1)
+
+        await orch.handleLiveEvent(.toolCalls([
+            GeminiFunctionCall(id: "ov_2", name: "overlay_text_card", args: [
+                "id": .string("status_new"),
+                "text": .string("已为您搜索 OpenSkyDive。"),
+                "x": .int(460), "y": .int(230),
+                "bg_color": .string("#1A1B1E"),
+                "intent": .string("显示结果")
+            ])
+        ]))
+        for _ in 0..<40 {
+            if orch.overlayState.textCards.contains(where: { $0.key == "status_new" }) { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        #expect(orch.overlayState.textCards.count == 1)
+        #expect(orch.overlayState.textCards[0].key == "status_new")
+        #expect(orch.overlayState.textCards[0].usesSystemAdaptiveGlass == true)
+
+        // Even two different top-center reply zone cards with wider horizontal delta (`x=340` vs `x=640`, `y < 320`) replace cleanly.
+        await orch.handleLiveEvent(.toolCalls([
+            GeminiFunctionCall(id: "ov_3", name: "overlay_text_card", args: [
+                "id": .string("status_top_rightish"),
+                "text": .string("已更新结果。"),
+                "x": .int(640), "y": .int(180),
+                "intent": .string("更新回复")
+            ])
+        ]))
+        for _ in 0..<40 {
+            if orch.overlayState.textCards.contains(where: { $0.key == "status_top_rightish" }) { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        #expect(orch.overlayState.textCards.count == 1)
+        #expect(orch.overlayState.textCards[0].key == "status_top_rightish")
+
+        // 2. Clear and place two intentionally distinct side-by-side cards (`x: 200` and `x: 780`) -> BOTH stay visible!
+        orch.clearAllOverlays()
+        await orch.handleLiveEvent(.toolCalls([
+            GeminiFunctionCall(id: "side_1", name: "overlay_text_card", args: [
+                "id": .string("left_mail_card"),
+                "text": .string("Left side card"),
+                "x": .int(200), "y": .int(320),
+                "intent": .string("Show left card")
+            ]),
+            GeminiFunctionCall(id: "side_2", name: "overlay_text_card", args: [
+                "id": .string("right_notes_card"),
+                "text": .string("Right side card"),
+                "x": .int(780), "y": .int(320),
+                "intent": .string("Show right card")
+            ])
+        ]))
+        for _ in 0..<40 {
+            if orch.overlayState.textCards.count == 2 { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        #expect(orch.overlayState.textCards.count == 2)
+        let keys = Set(orch.overlayState.textCards.map(\.key))
+        #expect(keys == ["left_mail_card", "right_notes_card"])
+    }
 }

@@ -134,6 +134,18 @@ public enum GeminiToolCatalog {
         type: "STRING",
         description: "Optional CSS color name or hex (e.g. 'white', 'green', 'red', 'dark', '#34C759')."
     )
+    private static let cardIDSchema = GeminiSchema(
+        type: "STRING",
+        description: "Stable identifier for this card. Reuse the SAME id when updating progress or giving a new reply in the same region instead of spawning stacked cards."
+    )
+    private static let cardBgColorSchema = GeminiSchema(
+        type: "STRING",
+        description: "Optional. OMIT bg_color by default so cards automatically match macOS system Light/Dark frosted glass consistently. ONLY pass bg_color when the user explicitly requests a specific color (e.g. 'green', 'red', 'blue', 'dark'/'黑色')."
+    )
+    private static let cardTextColorSchema = GeminiSchema(
+        type: "STRING",
+        description: "Optional. OMIT text_color by default so ink contrast adapts automatically to macOS Light/Dark frosted glass or bg_color. ONLY pass text_color when the user explicitly requests a specific text color."
+    )
 
     private static var xyIntentParameters: GeminiSchema {
         GeminiSchema(
@@ -346,18 +358,18 @@ public enum GeminiToolCatalog {
         [
             GeminiFunctionDeclaration(
                 name: "overlay_text_card",
-                description: "Creates or updates a floating rounded Skydive text card on screen. Reuse an existing id to live-edit text, recolor (bg_color/text_color), or resize (font_size/width).",
+                description: "Creates or updates a floating rounded Skydive text card on screen. Reuse the SAME id when updating progress or giving a new reply in the same region instead of spawning stacked cards. OMIT bg_color and text_color by default so cards automatically match macOS system Light/Dark frosted glass consistently; ONLY pass bg_color/text_color when the user explicitly requests a specific color (e.g. 'green', 'red', 'blue', 'dark'/'黑色').",
                 behavior: behavior,
                 parameters: GeminiSchema(
                     type: "OBJECT",
                     properties: [
-                        "id": overlayIDSchema,
+                        "id": cardIDSchema,
                         "text": GeminiSchema(type: "STRING", description: "Card text content."),
                         "x": xSchema,
                         "y": ySchema,
                         "width": GeminiSchema(type: "INTEGER", description: "Optional card width in 0..999 screen units (e.g. 260)."),
-                        "bg_color": colorSchema,
-                        "text_color": colorSchema,
+                        "bg_color": cardBgColorSchema,
+                        "text_color": cardTextColorSchema,
                         "font_size": GeminiSchema(type: "INTEGER", description: "Optional font size in points (12..48, default 16)."),
                         "streaming": GeminiSchema(type: "BOOLEAN", description: "Optional. Show trailing streaming dot while generating."),
                         "intent": intentSchema
