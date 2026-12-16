@@ -4,9 +4,8 @@ import CoreGraphics
 import Foundation
 import Synchronization
 
-/// Pure, deterministic state machine for human-in-the-loop abort & takeover detection.
-/// Separated from OS hooks so unit tests can exhaustively verify synthetic-event filtering,
-/// >18pt / 300ms physical mouse movement takeover, real click takeover, and <400ms double-Escape abort.
+/// Pure, deterministic state machine for human-in-the-loop abort, confirmation Tab/Esc interception,
+/// and physical mouse takeover detection.
 public struct HumanTakeoverDetector: Sendable, Equatable {
     public let syntheticMagic: Int64
     public let doubleEscapeWindow: TimeInterval
@@ -14,6 +13,7 @@ public struct HumanTakeoverDetector: Sendable, Equatable {
     public let mouseMovementWindow: TimeInterval
 
     public private(set) var isAgentActing: Bool = false
+    public private(set) var isAwaitingConfirmation: Bool = false
     private var lastEscapeTimestamp: TimeInterval?
     private var accumulatedMouseDistance: Double = 0
     private var lastMousePoint: CGPoint?
@@ -38,14 +38,47 @@ public struct HumanTakeoverDetector: Sendable, Equatable {
         mouseWindowStart = nil
     }
 
-    /// Evaluates a keyDown event; emits `.doubleEscapeAbort` on two non-synthetic Escape presses
-    /// within `doubleEscapeWindow` seconds.
+    public mutating func setAwaitingConfirmation(_ awaiting: Bool) {
+        isAwaitingConfirmation = awaiting
+    }
+
+    /// Evaluates a keyDown event without modifier flags (backward-compatible helper).
     public mutating func processKeyDown(
         keyCode: Int64,
         eventSourceUserData: Int64,
         timestamp: TimeInterval
     ) -> HumanControlEvent? {
+        processKeyDown(
+            keyCode: keyCode,
+            hasModifierKeys: false,
+            eventSourceUserData: eventSourceUserData,
+            timestamp: timestamp
+        )
+    }
+
+    /// Evaluates a keyDown event:
+    /// - While `isAwaitingConfirmation == true`, unmodified `Tab` emits `.approveConfirmationTab` and `Escape` emits `.cancelConfirmationEscape`.
+    /// - Otherwise, two non-synthetic `Escape` presses within `doubleEscapeWindow` emit `.doubleEscapeAbort`.
+    public mutating func processKeyDown(
+        keyCode: Int64,
+        hasModifierKeys: Bool,
+        eventSourceUserData: Int64,
+        timestamp: TimeInterval
+    ) -> HumanControlEvent? {
         guard eventSourceUserData != syntheticMagic else { return nil }
+
+        if isAwaitingConfirmation && !hasModifierKeys {
+            if keyCode == Int64(kVK_Tab) {
+                isAwaitingConfirmation = false
+                return .approveConfirmationTab
+            }
+            if keyCode == Int64(kVK_Escape) {
+                isAwaitingConfirmation = false
+                lastEscapeTimestamp = timestamp
+                return .cancelConfirmationEscape
+            }
+        }
+
         guard keyCode == Int64(kVK_Escape) else { return nil }
 
         if let prev = lastEscapeTimestamp {
@@ -100,12 +133,13 @@ public struct HumanTakeoverDetector: Sendable, Equatable {
 
 /// Native macOS human-in-the-loop monitor:
 /// 1) Global `Control + Space` hotkey via Carbon `RegisterEventHotKey` (falls back to `Option + Space` on conflict; works without Accessibility!)
-/// 2) Unified `.listenOnly` `CGEventTap` for double-`Escape` instant abort + physical mouse takeover
-/// 3) Local `NSEvent` keyDown fallback so double-`Escape` still works when our own capsule has focus
+/// 2) Unified `CGEventTap` for double-`Escape` instant abort, physical mouse takeover, AND global `Tab`/`Esc` interception ONLY while a confirmation popover is active
+/// 3) Local `NSEvent` keyDown monitor for `⌘D` (Voice ↔ Typing toggle), confirmation `Tab`/`Esc`, and local double-`Escape` fallback
 public final class HumanControlService: HumanControlMonitoring, @unchecked Sendable {
     private struct DetectorState {
         var detector = HumanTakeoverDetector()
         var onEvent: (@Sendable (HumanControlEvent) -> Void)?
+        var hasGlobalTap: Bool = false
     }
 
     private final class HotKeyBox {
@@ -136,17 +170,18 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
             self.stopMainActorResources()
             self.registerGlobalHotKey(onEvent: onEvent)
             let tapInstalled = self.installCGEventTap()
-            if !tapInstalled {
-                // Keep local double-Escape working even before Accessibility is granted
-                self.installLocalEscapeFallback()
-            }
+            self.detectorLock.withLock { $0.hasGlobalTap = tapInstalled }
+            // Always install local monitor for ⌘D (Voice ↔ Typing) + confirmation Tab/Esc + non-AX Esc×2 fallback
+            self.installLocalKeyMonitor()
         }
     }
 
     public func stop() async {
         detectorLock.withLock { state in
             state.onEvent = nil
+            state.hasGlobalTap = false
             state.detector.setAgentActing(false)
+            state.detector.setAwaitingConfirmation(false)
         }
         await MainActor.run {
             self.stopMainActorResources()
@@ -157,14 +192,26 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
         detectorLock.withLock { state in
             state.detector.setAgentActing(acting)
         }
-        // If Accessibility was granted after initial start(), lazily upgrade from local fallback to global CGEventTap
+        // If Accessibility was granted after initial start(), lazily upgrade to global CGEventTap
         if acting && AXIsProcessTrusted() {
             await MainActor.run {
                 if self.eventTap == nil {
-                    if self.installCGEventTap(), let localMonitor = self.localKeyMonitor {
-                        NSEvent.removeMonitor(localMonitor)
-                        self.localKeyMonitor = nil
-                    }
+                    let installed = self.installCGEventTap()
+                    self.detectorLock.withLock { $0.hasGlobalTap = installed }
+                }
+            }
+        }
+    }
+
+    public func setAwaitingConfirmation(_ awaiting: Bool) async {
+        detectorLock.withLock { state in
+            state.detector.setAwaitingConfirmation(awaiting)
+        }
+        if awaiting && AXIsProcessTrusted() {
+            await MainActor.run {
+                if self.eventTap == nil {
+                    let installed = self.installCGEventTap()
+                    self.detectorLock.withLock { $0.hasGlobalTap = installed }
                 }
             }
         }
@@ -244,7 +291,7 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
         }
     }
 
-    // MARK: - Unified Listen-Only CGEventTap
+    // MARK: - Unified CGEventTap (.defaultTap with .listenOnly fallback)
 
     @MainActor
     @discardableResult
@@ -258,19 +305,32 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
             (1 << CGEventType.leftMouseDragged.rawValue)
 
         let unmanaged = Unmanaged.passRetained(self)
-        guard let tap = CGEvent.tapCreate(
+        let callback: CGEventTapCallBack = { _, type, event, userInfo -> Unmanaged<CGEvent>? in
+            guard let userInfo else { return Unmanaged.passUnretained(event) }
+            let service = Unmanaged<HumanControlService>.fromOpaque(userInfo).takeUnretainedValue()
+            let shouldConsume = service.handleCGEvent(type: type, event: event)
+            return shouldConsume ? nil : Unmanaged.passUnretained(event)
+        }
+
+        // Prefer .defaultTap so global Tab/Esc confirmation keys are cleanly intercepted without moving target app focus;
+        // gracefully fall back to .listenOnly if macOS denies active tapping.
+        let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: mask,
+            callback: callback,
+            userInfo: unmanaged.toOpaque()
+        ) ?? CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .listenOnly,
             eventsOfInterest: mask,
-            callback: { _, type, event, userInfo -> Unmanaged<CGEvent>? in
-                guard let userInfo else { return Unmanaged.passUnretained(event) }
-                let service = Unmanaged<HumanControlService>.fromOpaque(userInfo).takeUnretainedValue()
-                service.handleCGEvent(type: type, event: event)
-                return Unmanaged.passUnretained(event)
-            },
+            callback: callback,
             userInfo: unmanaged.toOpaque()
-        ) else {
+        )
+
+        guard let tap else {
             unmanaged.release()
             return false
         }
@@ -286,25 +346,52 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
     }
 
     @MainActor
-    private func installLocalEscapeFallback() {
+    private func installLocalKeyMonitor() {
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
-            if Int64(event.keyCode) == Int64(kVK_Escape) {
-                let now = ProcessInfo.processInfo.systemUptime
-                let userData = event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0
-                let emitted: (HumanControlEvent, (@Sendable (HumanControlEvent) -> Void))? = self.detectorLock.withLock { state in
-                    guard let onEvent = state.onEvent,
-                          let result = state.detector.processKeyDown(
-                            keyCode: Int64(event.keyCode),
-                            eventSourceUserData: userData,
-                            timestamp: now
-                          ) else {
-                        return nil
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+            // ⌘D toggles Voice ↔ Typing mode cleanly whenever OpenSkyDive is active
+            if flags == .command && event.keyCode == UInt16(kVK_ANSI_D) {
+                let callback = self.detectorLock.withLock { $0.onEvent }
+                callback?(.toggleInputModeHotkey)
+                return nil
+            }
+
+            let keyCode = Int64(event.keyCode)
+            let hasModifiers = !flags.isDisjoint(with: [.command, .control, .option])
+            let now = ProcessInfo.processInfo.systemUptime
+            let userData = event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0
+
+            // Handle Tab / Escape while awaiting confirmation, or Escape×2 when global CGEventTap is unavailable
+            let result: (HumanControlEvent, (@Sendable (HumanControlEvent) -> Void), Bool)? = self.detectorLock.withLock { state in
+                guard let onEvent = state.onEvent else { return nil }
+                if state.detector.isAwaitingConfirmation && !hasModifiers && (keyCode == Int64(kVK_Tab) || keyCode == Int64(kVK_Escape)) {
+                    if let ev = state.detector.processKeyDown(
+                        keyCode: keyCode,
+                        hasModifierKeys: false,
+                        eventSourceUserData: userData,
+                        timestamp: now
+                    ) {
+                        return (ev, onEvent, true)
                     }
-                    return (result, onEvent)
+                } else if !state.hasGlobalTap && keyCode == Int64(kVK_Escape) {
+                    if let ev = state.detector.processKeyDown(
+                        keyCode: keyCode,
+                        hasModifierKeys: hasModifiers,
+                        eventSourceUserData: userData,
+                        timestamp: now
+                    ) {
+                        return (ev, onEvent, false)
+                    }
                 }
-                if let (controlEvent, callback) = emitted {
-                    callback(controlEvent)
+                return nil
+            }
+
+            if let (controlEvent, callback, shouldConsume) = result {
+                callback(controlEvent)
+                if shouldConsume {
+                    return nil
                 }
             }
             return event
@@ -334,30 +421,39 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
         }
     }
 
-    private func handleCGEvent(type: CGEventType, event: CGEvent) {
+    /// Returns `true` ONLY when a confirmation `Tab` or `Escape` should be consumed rather than passed to the underlying app.
+    private func handleCGEvent(type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             Task { @MainActor [weak self] in
                 if let tap = self?.eventTap {
                     CGEvent.tapEnable(tap: tap, enable: true)
                 }
             }
-            return
+            return false
         }
 
         let userData = event.getIntegerValueField(.eventSourceUserData)
         let now = ProcessInfo.processInfo.systemUptime
 
-        let emitted: (HumanControlEvent, (@Sendable (HumanControlEvent) -> Void))? = detectorLock.withLock { state in
+        let outcome: (HumanControlEvent, (@Sendable (HumanControlEvent) -> Void), Bool)? = detectorLock.withLock { state in
             guard let onEvent = state.onEvent else { return nil }
             let detected: HumanControlEvent?
+            var consume = false
+
             switch type {
             case .keyDown:
                 let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+                let flags = event.flags
+                let hasModifiers = flags.contains(.maskCommand) || flags.contains(.maskControl) || flags.contains(.maskAlternate)
                 detected = state.detector.processKeyDown(
                     keyCode: keyCode,
+                    hasModifierKeys: hasModifiers,
                     eventSourceUserData: userData,
                     timestamp: now
                 )
+                if detected == .approveConfirmationTab || detected == .cancelConfirmationEscape {
+                    consume = true
+                }
             case .leftMouseDown, .rightMouseDown, .otherMouseDown:
                 detected = state.detector.processMouseEvent(
                     isClick: true,
@@ -375,13 +471,16 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
             default:
                 detected = nil
             }
+
             guard let detected else { return nil }
-            return (detected, onEvent)
+            return (detected, onEvent, consume)
         }
 
-        if let (controlEvent, callback) = emitted {
+        if let (controlEvent, callback, shouldConsume) = outcome {
             callback(controlEvent)
+            return shouldConsume
         }
+        return false
     }
 
     private static func fourCharCode(_ string: String) -> OSType {

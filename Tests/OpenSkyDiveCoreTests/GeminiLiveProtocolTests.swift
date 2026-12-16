@@ -11,12 +11,14 @@ struct GeminiLiveProtocolTests {
         return try #require(obj as? [String: Any])
     }
 
-    @Test("BidiGenerateContentSetup encodes exact Gemini 4 Live schema for Fast (MINIMAL) Act mode")
-    func setupMessageFastAct() throws {
+    @Test("BidiGenerateContentSetup encodes exact Gemini 4 Live schema for Fastest (MINIMAL) unified Act mode with 28 tools & customInstructions")
+    func setupMessageFastestUnifiedAct() throws {
         let config = GeminiLiveSessionConfig(
             mode: .act,
-            reasoningTier: .fast,
+            reasoningTier: .fastest,
             voice: .kore,
+            responseStyle: .cardsAndVoice,
+            customInstructions: "Use Apple Mail for email. Always ask before sending.",
             proactiveVideo: true
         )
         let message = config.makeSetupMessage()
@@ -39,6 +41,22 @@ struct GeminiLiveProtocolTests {
         let prebuilt = try #require(voiceCfg["prebuiltVoiceConfig"] as? [String: Any])
         #expect(prebuilt["voiceName"] as? String == "Kore")
 
+        // Custom instructions injected into systemInstruction (bilingual-safe)
+        let sysInst = try #require(setup["systemInstruction"] as? [String: Any])
+        let sysParts = try #require(sysInst["parts"] as? [[String: Any]])
+        let promptText = try #require(sysParts.first?["text"] as? String)
+        #expect(promptText.contains("Use Apple Mail for email. Always ask before sending."))
+        #expect(promptText.contains("overlay_text_card"))
+        #expect(promptText.contains("request_confirmation"))
+
+        // Explicit bilingual SystemPrompts checks (zero global state mutation)
+        let zhPrompt = SystemPrompts.instruction(for: .act, tier: .fastest, responseStyle: .cardsAndVoice, customInstructions: "优先使用苹果邮件", language: .zh)
+        #expect(zhPrompt.contains("简体中文"))
+        #expect(zhPrompt.contains("优先使用苹果邮件"))
+        let enPrompt = SystemPrompts.instruction(for: .act, tier: .fastest, responseStyle: .cardsOnly, customInstructions: "Use Apple Mail", language: .en)
+        #expect(enPrompt.contains("Visual Cards Only"))
+        #expect(enPrompt.contains("Use Apple Mail"))
+
         // Proactivity, compression, session resumption & transcriptions must be present
         let proactivity = try #require(setup["proactivity"] as? [String: Any])
         #expect(proactivity["proactiveAudio"] as? Bool == true)
@@ -48,24 +66,57 @@ struct GeminiLiveProtocolTests {
         #expect(setup["inputAudioTranscription"] != nil)
         #expect(setup["outputAudioTranscription"] != nil)
 
-        // Tools: 16 desktop CU + 2 guide + 2 HITL = 20 functionDeclarations, no take_screenshot
+        // Unified Tools: 16 desktop CU + 8 Skydive overlays + 2 camera + 2 HITL = 28 functionDeclarations, no take_screenshot
         let tools = try #require(setup["tools"] as? [[String: Any]])
         #expect(tools.count == 1)
         let decls = try #require(tools[0]["functionDeclarations"] as? [[String: Any]])
-        #expect(decls.count == 20)
-        #expect(!decls.contains(where: { ($0["name"] as? String) == "take_screenshot" }))
+        #expect(decls.count == 28)
+        let declNames = Set(decls.compactMap { $0["name"] as? String })
+        #expect(!declNames.contains("take_screenshot"))
+        #expect(declNames.contains("overlay_text_card"))
+        #expect(declNames.contains("overlay_arrow"))
+        #expect(declNames.contains("overlay_circle_highlight"))
+        #expect(declNames.contains("overlay_checklist"))
+        #expect(declNames.contains("overlay_check_item"))
+        #expect(declNames.contains("overlay_sketch"))
+        #expect(declNames.contains("overlay_badge_label"))
+        #expect(declNames.contains("overlay_clear"))
+        #expect(declNames.contains("open_camera_preview"))
+        #expect(declNames.contains("close_camera_preview"))
+        #expect(declNames.contains("request_confirmation"))
+        #expect(declNames.contains("yield_to_user"))
     }
 
-    @Test("BidiGenerateContentSetup encodes Native CU tier with ENVIRONMENT_DESKTOP and LOW thinking")
-    func setupMessageNativeCU() throws {
-        let config = GeminiLiveSessionConfig(mode: .act, reasoningTier: .nativeCU, voice: .puck)
-        let root = try encodeToDictionary(config.makeSetupMessage())
-        let setup = try #require(root["setup"] as? [String: Any])
-        let genConfig = try #require(setup["generationConfig"] as? [String: Any])
-        let thinking = try #require(genConfig["thinkingConfig"] as? [String: Any])
-        #expect(thinking["thinkingLevel"] as? String == "LOW")
+    @Test("BidiGenerateContentSetup encodes Default (LOW) and Native CU (ENVIRONMENT_DESKTOP) ModelSpeed tiers cleanly")
+    func setupMessageDefaultAndNativeCU() throws {
+        // Default tier -> LOW thinking + 28 unified declarations
+        let defaultConfig = GeminiLiveSessionConfig(
+            mode: .act,
+            reasoningTier: .default,
+            voice: .zephyr,
+            responseStyle: .cardsOnly,
+            customInstructions: "Prefer Dark Mode."
+        )
+        let defaultRoot = try encodeToDictionary(defaultConfig.makeSetupMessage())
+        let defaultSetup = try #require(defaultRoot["setup"] as? [String: Any])
+        let defaultGen = try #require(defaultSetup["generationConfig"] as? [String: Any])
+        let defaultThinking = try #require(defaultGen["thinkingConfig"] as? [String: Any])
+        #expect(defaultThinking["thinkingLevel"] as? String == "LOW")
+        let defaultSys = try #require(defaultSetup["systemInstruction"] as? [String: Any])
+        let defaultParts = try #require(defaultSys["parts"] as? [[String: Any]])
+        let defaultPrompt = try #require(defaultParts.first?["text"] as? String)
+        #expect(defaultPrompt.contains("Visual Cards Only") || defaultPrompt.contains("仅画面卡片"))
+        #expect(defaultPrompt.contains("Prefer Dark Mode."))
 
-        let tools = try #require(setup["tools"] as? [[String: Any]])
+        // Native CU tier -> LOW thinking + built-in ENVIRONMENT_DESKTOP
+        let nativeConfig = GeminiLiveSessionConfig(mode: .act, reasoningTier: .nativeCU, voice: .puck)
+        let nativeRoot = try encodeToDictionary(nativeConfig.makeSetupMessage())
+        let nativeSetup = try #require(nativeRoot["setup"] as? [String: Any])
+        let nativeGen = try #require(nativeSetup["generationConfig"] as? [String: Any])
+        let nativeThinking = try #require(nativeGen["thinkingConfig"] as? [String: Any])
+        #expect(nativeThinking["thinkingLevel"] as? String == "LOW")
+
+        let tools = try #require(nativeSetup["tools"] as? [[String: Any]])
         let cu = try #require(tools[0]["computerUse"] as? [String: Any])
         #expect(cu["environment"] as? String == "ENVIRONMENT_DESKTOP")
     }
@@ -104,24 +155,27 @@ struct GeminiLiveProtocolTests {
         #expect(endRT["audioStreamEnd"] as? Bool == true)
     }
 
-    @Test("toolResponse includes scheduling in MINIMAL (fast), omits scheduling in LOW (deep/nativeCU), and encodes multimodal JPEG parts")
+    @Test("toolResponse includes scheduling in Fastest (MINIMAL), omits scheduling in Default/NativeCU (LOW), and encodes multimodal JPEG parts")
     func toolResponseSchedulingAndMultimodalParts() throws {
-        #expect(ReasoningTier.fast.supportsToolResponseScheduling == true)
-        #expect(ReasoningTier.deep.supportsToolResponseScheduling == false)
-        #expect(ReasoningTier.nativeCU.supportsToolResponseScheduling == false)
+        #expect(ModelSpeed.fastest.supportsToolResponseScheduling == true)
+        #expect(ModelSpeed.default.supportsToolResponseScheduling == false)
+        #expect(ModelSpeed.nativeCU.supportsToolResponseScheduling == false)
+        #expect(ModelSpeed.fastest.usesInteractionStatusLifecycle == false)
+        #expect(ModelSpeed.default.usesInteractionStatusLifecycle == true)
+        #expect(ModelSpeed.nativeCU.usesInteractionStatusLifecycle == true)
 
         let postActionJPEG = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0xFF, 0xD9])
         let part = GeminiFunctionResponsePart(
             inlineData: BidiBlob(mimeType: "image/jpeg", rawData: postActionJPEG)
         )
 
-        // MINIMAL / Fast mode: scheduling present
+        // MINIMAL / Fastest mode: scheduling present
         let fastResp = GeminiFunctionResponse(
             id: "call_1",
             name: "click",
             response: ["status": .string("ok"), "executed": .bool(true)],
             parts: [part],
-            scheduling: ReasoningTier.fast.supportsToolResponseScheduling ? .whenIdle : nil
+            scheduling: ModelSpeed.fastest.supportsToolResponseScheduling ? .whenIdle : nil
         )
         let fastRoot = try encodeToDictionary(
             BidiClientMessage(toolResponse: BidiGenerateContentToolResponse(functionResponses: [fastResp]))
@@ -134,30 +188,30 @@ struct GeminiLiveProtocolTests {
         #expect(fastInline["mimeType"] as? String == "image/jpeg")
         #expect(fastInline["data"] as? String == postActionJPEG.base64EncodedString())
 
-        // LOW / Deep mode: scheduling MUST be omitted
-        let deepResp = GeminiFunctionResponse(
+        // LOW / Default mode: scheduling MUST be omitted
+        let defaultResp = GeminiFunctionResponse(
             id: "call_2",
             name: "click",
             response: ["status": .string("ok"), "executed": .bool(true)],
             parts: [part],
-            scheduling: ReasoningTier.deep.supportsToolResponseScheduling ? .whenIdle : nil
+            scheduling: ModelSpeed.default.supportsToolResponseScheduling ? .whenIdle : nil
         )
-        let deepRoot = try encodeToDictionary(
-            BidiClientMessage(toolResponse: BidiGenerateContentToolResponse(functionResponses: [deepResp]))
+        let defaultRoot = try encodeToDictionary(
+            BidiClientMessage(toolResponse: BidiGenerateContentToolResponse(functionResponses: [defaultResp]))
         )
-        let deepTR = try #require(deepRoot["toolResponse"] as? [String: Any])
-        let deepList = try #require(deepTR["functionResponses"] as? [[String: Any]])
-        #expect(deepList[0]["scheduling"] == nil)
-        #expect(deepList[0]["parts"] != nil)
+        let defaultTR = try #require(defaultRoot["toolResponse"] as? [String: Any])
+        let defaultList = try #require(defaultTR["functionResponses"] as? [[String: Any]])
+        #expect(defaultList[0]["scheduling"] == nil)
+        #expect(defaultList[0]["parts"] != nil)
     }
 
-    @Test("contextUpdate encodes Act -> Guide (2 annotation tools) -> Voice (empty tools array) cleanly")
+    @Test("contextUpdate encodes Act -> Guide (8 Skydive overlays + 2 camera) -> Voice (empty tools array) cleanly")
     func contextUpdateModeSwaps() throws {
-        // Guide mode: strictly annotate_screen + clear_annotations (impossible to actuate desktop)
-        let guideTools = GeminiToolCatalog.tools(for: .guide, tier: .fast)
+        // Guide mode: 8 Skydive overlay tools + 2 camera tools = 10 declarations (zero desktop actuation!)
+        let guideTools = GeminiToolCatalog.tools(for: .guide, tier: .fastest)
         let guideMsg = BidiClientMessage(
             contextUpdate: BidiGenerateContentContextUpdate(
-                systemInstruction: BidiContent(parts: [BidiPart(text: SystemPrompts.instruction(for: .guide, tier: .fast))]),
+                systemInstruction: BidiContent(parts: [BidiPart(text: SystemPrompts.instruction(for: .guide, tier: .fastest))]),
                 tools: BidiContextUpdateTools(tools: guideTools)
             )
         )
@@ -167,14 +221,22 @@ struct GeminiLiveProtocolTests {
         let guideToolsObj = try #require(guideCU["tools"] as? [String: Any])
         let guideToolList = try #require(guideToolsObj["tools"] as? [[String: Any]])
         let guideDecls = try #require(guideToolList[0]["functionDeclarations"] as? [[String: Any]])
-        #expect(Set(guideDecls.compactMap { $0["name"] as? String }) == ["annotate_screen", "clear_annotations"])
+        let guideNames = Set(guideDecls.compactMap { $0["name"] as? String })
+        #expect(guideDecls.count == 10)
+        #expect(guideNames == [
+            "overlay_text_card", "overlay_arrow", "overlay_circle_highlight",
+            "overlay_checklist", "overlay_check_item", "overlay_sketch",
+            "overlay_badge_label", "overlay_clear",
+            "open_camera_preview", "close_camera_preview"
+        ])
+        #expect(!guideNames.contains("click"))
 
         // Voice mode: tools.tools MUST be explicit empty array [] to clear active tools mid-session
-        let voiceTools = GeminiToolCatalog.tools(for: .voice, tier: .fast)
+        let voiceTools = GeminiToolCatalog.tools(for: .voice, tier: .fastest)
         #expect(voiceTools.isEmpty)
         let voiceMsg = BidiClientMessage(
             contextUpdate: BidiGenerateContentContextUpdate(
-                systemInstruction: BidiContent(parts: [BidiPart(text: SystemPrompts.instruction(for: .voice, tier: .fast))]),
+                systemInstruction: BidiContent(parts: [BidiPart(text: SystemPrompts.instruction(for: .voice, tier: .fastest))]),
                 tools: BidiContextUpdateTools(tools: voiceTools)
             )
         )

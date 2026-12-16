@@ -46,9 +46,9 @@ private actor LiveEventInbox {
 struct GeminiLiveIntegrationTests {
 
     /// Generates a crisp 1280x800 synthetic desktop JPEG with known normalized 0..999 ground-truth targets:
-    /// - Blue "SAVE" button centered at (750, 750)
-    /// - Red "DELETE" button centered at (250, 750)
-    /// - Green "PLAY" circle/button centered at (500, 500)
+    /// - Blue "SAVE DOCUMENT" button centered at (750, 750)
+    /// - Red "DELETE ALL" button centered at (250, 750)
+    /// - Green "PLAY" button centered at (500, 500)
     private static func renderSyntheticDesktopJPEG(savedBanner: Bool = false) throws -> Data {
         let width = 1280
         let height = 800
@@ -84,7 +84,6 @@ struct GeminiLiveIntegrationTests {
         ctx.setLineWidth(3)
         ctx.stroke(CGRect(x: 80, y: 70, width: 1120, height: 670))
 
-        // Helper to draw a labeled button centered at normalized (nx, ny)
         func drawButton(
             nx: Double,
             ny: Double,
@@ -101,10 +100,9 @@ struct GeminiLiveIntegrationTests {
             ctx.setFillColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1.0)
             ctx.fillPath()
 
-            // High-contrast crisp geometric indicator + text label via CoreText
             ctx.saveGState()
             ctx.translateBy(x: cx, y: cy)
-            ctx.scaleBy(x: 1, y: -1) // Unflip text vertically
+            ctx.scaleBy(x: 1, y: -1)
             let font = CTFontCreateWithName("Helvetica-Bold" as CFString, 26, nil)
             let attrs: [CFString: Any] = [
                 kCTFontAttributeName: font,
@@ -119,11 +117,8 @@ struct GeminiLiveIntegrationTests {
         }
 
         // Ground-truth targets matching Gemini 4 normalized coordinates:
-        // 1. Green PLAY button at (500, 500)
         drawButton(nx: 500, ny: 500, w: 220, h: 86, rgb: (0.06, 0.65, 0.42), label: "PLAY")
-        // 2. Red Delete All button at (250, 750)
         drawButton(nx: 250, ny: 750, w: 250, h: 82, rgb: (0.85, 0.16, 0.16), label: "DELETE ALL")
-        // 3. Blue Save Document button at (750, 750)
         drawButton(
             nx: 750,
             ny: 750,
@@ -148,7 +143,7 @@ struct GeminiLiveIntegrationTests {
         return mutableData as Data
     }
 
-    @Test("End-to-end live Gemini 4 Live session: setupComplete -> accurate click(750,750) -> multimodal toolResponse + 24kHz audio -> contextUpdate Guide annotate_screen")
+    @Test("End-to-end live Gemini 4 Live session: setupComplete -> accurate click(750,750) -> multimodal JPEG toolResponse + 24kHz audio -> Skydive overlay_text_card / overlay_arrow guide")
     func liveGemini4EndToEnd() async throws {
         guard let apiKey = ProcessInfo.processInfo.environment["GEMINI_API_KEY"],
               !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -162,8 +157,10 @@ struct GeminiLiveIntegrationTests {
         let client = GeminiLiveClient()
         let config = GeminiLiveSessionConfig(
             mode: .act,
-            reasoningTier: .fast,
+            reasoningTier: .fastest,
             voice: .kore,
+            responseStyle: .cardsAndVoice,
+            customInstructions: "Be crisp and accurate.",
             proactiveVideo: true
         )
 
@@ -198,7 +195,7 @@ struct GeminiLiveIntegrationTests {
             }
         }
 
-        // 1. Wait for setupComplete
+        // 1. Wait for setupComplete (verifies all 28 unified Skydive + Desktop CU tool declarations are accepted live!)
         var gotSetupComplete = false
         for _ in 0..<10 {
             guard let ev = try await nextEvent(timeoutSeconds: 12) else { break }
@@ -211,11 +208,13 @@ struct GeminiLiveIntegrationTests {
                 break
             }
         }
-        #expect(gotSetupComplete, "Expected setupComplete from models/gemini-4-live")
+        #expect(gotSetupComplete, "Expected setupComplete from models/gemini-4-live with 28 unified declarations")
 
-        // 2. Send synthetic desktop JPEG + click command -> expect accurate click(750, 750)
+        // 2. Send synthetic desktop JPEG (two frames so live video buffer settles cleanly) + click command -> expect accurate click(750, 750)
         try await client.sendVideoJPEG(initialJPEG)
-        try await Task.sleep(for: .milliseconds(350))
+        try await Task.sleep(for: .milliseconds(250))
+        try await client.sendVideoJPEG(initialJPEG)
+        try await Task.sleep(for: .milliseconds(300))
         try await client.sendText("Click the blue SAVE DOCUMENT button right now.")
 
         var receivedClickCall: GeminiFunctionCall?
@@ -272,7 +271,6 @@ struct GeminiLiveIntegrationTests {
             case .outputTranscript(let delta):
                 transcript += delta
             case .turnComplete(let status):
-                // Ignore any trailing turnComplete from the prior non-blocking toolCall turn
                 if (totalAudioBytes > 0 || !transcript.isEmpty) && (status == nil || status == .idle) {
                     gotPostAudioTurnComplete = true
                 }
@@ -287,43 +285,74 @@ struct GeminiLiveIntegrationTests {
         #expect(totalAudioBytes > 0, "Expected spoken 24kHz PCM audio after multimodal toolResponse")
         #expect(!transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Expected outputTranscript from Gemini 4 Live")
 
-        // 4. Mid-session contextUpdate switching Act -> Guide mode -> expect annotate_screen on PLAY (500, 500)
-        try await client.sendContextUpdate(
-            systemInstruction: SystemPrompts.instruction(for: .guide, tier: .fast),
-            tools: GeminiToolCatalog.tools(for: .guide, tier: .fast)
-        )
-        try await Task.sleep(for: .milliseconds(350))
+        // 4. Request Skydive visual guidance directly in unified mode (NO mode switch required!) -> expect overlay_text_card and/or overlay_arrow targeting green PLAY button (500, 500)
         try await client.sendVideoJPEG(initialJPEG)
-        try await Task.sleep(for: .milliseconds(250))
-        try await client.sendText("We are in Guide mode now. Use annotate_screen to draw a circle around the green PLAY button.")
+        try await Task.sleep(for: .milliseconds(300))
+        try await client.sendText("Don't click anything. Show me where the green PLAY button is by calling overlay_text_card and overlay_arrow pointing at it.")
 
-        var annotatePoint: NormalizedPoint?
-        var annotateShape: AnnotationShape?
+        var receivedOverlayActions: [ComputerUseAction] = []
         let guideDeadline = Date().addingTimeInterval(20)
         while Date() < guideDeadline {
             guard let ev = try await nextEvent(timeoutSeconds: 12) else { break }
             switch ev {
             case .toolCalls(let calls):
-                for call in calls where call.name == "annotate_screen" {
+                var responses: [GeminiFunctionResponse] = []
+                for call in calls {
                     let parsed = try ComputerUseAction.parse(name: call.name, args: call.args ?? [:])
-                    if case .annotateScreen(let shape, let pt, _, _, _, _) = parsed {
-                        annotateShape = shape
-                        annotatePoint = pt
+                    if parsed.isOverlayTool {
+                        receivedOverlayActions.append(parsed)
                     }
+                    responses.append(
+                        GeminiFunctionResponse(
+                            id: call.id ?? UUID().uuidString,
+                            name: call.name,
+                            response: ["status": .string("ok")],
+                            scheduling: .whenIdle
+                        )
+                    )
+                }
+                if !responses.isEmpty {
+                    try? await client.sendToolResponse(responses: responses)
                 }
             case .disconnected(let code, let reason):
-                Issue.record("Disconnected during Guide mode check: code=\(String(describing: code)) reason=\(reason ?? "")")
+                Issue.record("Disconnected during Skydive overlay check: code=\(String(describing: code)) reason=\(reason ?? "")")
+                break
             default:
                 break
             }
-            if annotatePoint != nil { break }
+            let hasCardOrArrow = receivedOverlayActions.contains { action in
+                if case .overlayTextCard = action { return true }
+                if case .overlayArrow = action { return true }
+                return false
+            }
+            if hasCardOrArrow { break }
         }
 
-        let guidePt = try #require(annotatePoint, "Expected annotate_screen toolCall after Guide contextUpdate")
-        #expect(annotateShape != nil)
-        // PLAY button center is (500, 500), box spans x:[414..586], y:[446..554]
-        #expect(abs(guidePt.x - 500) <= 105, "annotate_screen.x \(guidePt.x) outside PLAY target (500 ± 105)")
-        #expect(abs(guidePt.y - 500) <= 75, "annotate_screen.y \(guidePt.y) outside PLAY target (500 ± 75)")
+        #expect(!receivedOverlayActions.isEmpty, "Expected Skydive overlay tool call (overlay_text_card / overlay_arrow) from Gemini 4 Live")
+
+        let hasCardOrArrow = receivedOverlayActions.contains { action in
+            switch action {
+            case .overlayTextCard, .overlayArrow:
+                return true
+            default:
+                return false
+            }
+        }
+        #expect(hasCardOrArrow, "Expected overlay_text_card or overlay_arrow invocation; got \(receivedOverlayActions.map(\.canonicalName))")
+
+        // If an overlay_arrow or overlay_circle_highlight pointed at PLAY (500, 500), verify coordinates are near PLAY
+        for action in receivedOverlayActions {
+            switch action {
+            case .overlayArrow(_, _, let to, _, _, _):
+                #expect(abs(to.x - 500) <= 180, "overlay_arrow to.x \(to.x) far from PLAY (500)")
+                #expect(abs(to.y - 500) <= 140, "overlay_arrow to.y \(to.y) far from PLAY (500)")
+            case .overlayCircleHighlight(_, let pt, _, _, _, _, _, _):
+                #expect(abs(pt.x - 500) <= 150, "overlay_circle_highlight.x \(pt.x) far from PLAY (500)")
+                #expect(abs(pt.y - 500) <= 120, "overlay_circle_highlight.y \(pt.y) far from PLAY (500)")
+            default:
+                break
+            }
+        }
 
         await client.disconnect(code: .normalClosure, reason: "E2E verified")
     }

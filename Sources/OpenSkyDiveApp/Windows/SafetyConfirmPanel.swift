@@ -2,9 +2,9 @@ import AppKit
 import CoreGraphics
 import SwiftUI
 
-/// Compact, interactive safety-confirmation panel (`level = .screenSaver + 2`, `sharingType = .none`)
-/// anchored right next to the target `(x, y)` coordinate so `SpatialOverlayPanel` remains 100% click-through.
-/// Supports both direct clicks (`[✕ Esc]` / `[✓ ⏎]`) and physical `Return` / `Escape` keyboard shortcuts.
+/// Contextual in-place Skydive Safety Confirmation Popover panel (`level = .screenSaver + 3`, `sharingType = .readOnly`).
+/// Positioned directly ABOVE the target `(x, y)` button so its downward triangle caret aims straight at the hovered button.
+/// Approves via `Tab` (exact OpenAI Skydive UX), click, or voice; rejects via `Esc` or click.
 @MainActor
 public final class SafetyConfirmPanel: NSPanel {
     private var hostingView: NSHostingView<AnyView>?
@@ -16,7 +16,7 @@ public final class SafetyConfirmPanel: NSPanel {
 
     public init<Content: View>(rootView: Content) {
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 320, height: 52),
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 112),
             styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -42,14 +42,15 @@ public final class SafetyConfirmPanel: NSPanel {
         hidesOnDeactivate = false
         isFloatingPanel = true
         becomesKeyOnlyIfNeeded = true
-        level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
+        level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 3)
         collectionBehavior = [
             .canJoinAllSpaces,
             .fullScreenAuxiliary,
             .stationary,
             .ignoresCycle
         ]
-        sharingType = .none
+        // Keep default `sharingType = .readOnly` so screenshots and QA captures include the popover cleanly.
+        sharingType = .readOnly
     }
 
     public override var canBecomeKey: Bool { true }
@@ -69,8 +70,7 @@ public final class SafetyConfirmPanel: NSPanel {
         }
     }
 
-    /// Show panel cleanly near normalized `0–999` `(nx, ny)` on `displayID` (clamped inside visible bounds).
-    /// When `nx` / `ny` are nil, docks cleanly at upper-center beneath the command capsule.
+    /// Presents the dark confirmation popover directly ABOVE normalized `0..999` `(nx, ny)` so its downward caret points at the target.
     public func present(
         nearNormalizedX nx: Int?,
         y ny: Int?,
@@ -80,13 +80,15 @@ public final class SafetyConfirmPanel: NSPanel {
         hosting.layoutSubtreeIfNeeded()
         let fitting = hosting.fittingSize
         let panelW = max(240, ceil(fitting.width))
-        let panelH = max(48, ceil(fitting.height))
+        let panelH = max(92, ceil(fitting.height))
 
         let screen = SpatialOverlayPanel.screen(for: displayID) ?? NSScreen.main ?? NSScreen.screens.first
         let screenFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let visible = screen?.visibleFrame ?? screenFrame
-        let margin: CGFloat = 16
-        let reticleOffset: CGFloat = 46
+        let padV = DesignTokens.Geometry.panelShadowPaddingV
+        let padH = DesignTokens.Geometry.panelShadowPaddingH
+        let margin: CGFloat = 12
+        let targetGap: CGFloat = 14
 
         let desiredOrigin: NSPoint
         if let nx, let ny {
@@ -95,17 +97,22 @@ public final class SafetyConfirmPanel: NSPanel {
             let targetCocoaX = screenFrame.minX + (clampedX / 1000.0) * screenFrame.width
             let targetCocoaY = screenFrame.maxY - (clampedY / 1000.0) * screenFrame.height
 
-            let belowY = targetCocoaY - reticleOffset - panelH
-            let aboveY = targetCocoaY + reticleOffset
-            let chosenY = (belowY >= visible.minY + margin) ? belowY : min(aboveY, visible.maxY - panelH - margin)
+            // Downward caret tip sits `padV` above `frame.minY`, so set `minY = targetCocoaY + targetGap - padV`.
+            let aboveOriginY = targetCocoaY + targetGap - padV
+            let fitsAbove = (aboveOriginY + panelH - padV) <= (visible.maxY - margin)
+            let chosenY = fitsAbove
+                ? aboveOriginY
+                : max(visible.minY - padV + margin, targetCocoaY - panelH + padV - targetGap)
 
             let rawX = targetCocoaX - panelW / 2
-            let chosenX = min(max(rawX, visible.minX + margin), max(visible.minX + margin, visible.maxX - panelW - margin))
+            let minX = visible.minX - padH + margin
+            let maxX = max(minX, visible.maxX + padH - margin - panelW)
+            let chosenX = min(max(rawX, minX), maxX)
             desiredOrigin = NSPoint(x: chosenX, y: chosenY)
         } else {
             desiredOrigin = NSPoint(
                 x: visible.midX - panelW / 2,
-                y: visible.maxY - panelH - 84
+                y: visible.maxY - panelH - 86
             )
         }
 
@@ -124,11 +131,13 @@ public final class SafetyConfirmPanel: NSPanel {
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isVisible else { return event }
-            if event.keyCode == 36 || event.keyCode == 76 { // Return / KP Enter
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard mods.isDisjoint(with: [.command, .control, .option]) else { return event }
+            if event.keyCode == 48 { // Plain Tab -> Exact Skydive approve key (never Cmd+Tab)
                 self.onApprove?()
                 return nil
             }
-            if event.keyCode == 53 { // Escape
+            if event.keyCode == 53 { // Plain Escape -> Reject
                 self.onReject?()
                 return nil
             }
@@ -137,10 +146,12 @@ public final class SafetyConfirmPanel: NSPanel {
 
         globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let code = event.keyCode
-            guard code == 36 || code == 76 || code == 53 else { return }
+            guard code == 48 || code == 53 else { return }
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard mods.isDisjoint(with: [.command, .control, .option]) else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.isVisible else { return }
-                if code == 36 || code == 76 {
+                if code == 48 {
                     self.onApprove?()
                 } else if code == 53 {
                     self.onReject?()

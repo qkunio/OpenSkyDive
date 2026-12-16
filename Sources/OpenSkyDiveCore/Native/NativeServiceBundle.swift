@@ -8,7 +8,8 @@ public enum NativeServiceBundle {
             audioDuplex: AudioDuplexService(enableVoiceProcessing: enableVoiceProcessing),
             computerUse: ComputerUseExecutor(),
             humanControl: HumanControlService(),
-            permissions: PermissionService()
+            permissions: PermissionService(),
+            cameraCapture: CameraCaptureService()
         )
     }
 }

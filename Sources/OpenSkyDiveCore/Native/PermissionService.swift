@@ -13,6 +13,7 @@ public final class PermissionService: PermissionChecking, Sendable {
             screenRecording: CGPreflightScreenCaptureAccess(),
             accessibility: AXIsProcessTrusted(),
             microphone: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+            camera: AVCaptureDevice.authorizationStatus(for: .video) == .authorized,
             apiKeyConfigured: apiKeyConfigured
         )
     }
@@ -44,6 +45,20 @@ public final class PermissionService: PermissionChecking, Sendable {
         }
     }
 
+    public func requestCameraAccess() async -> Bool {
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        switch status {
+        case .authorized:
+            return true
+        case .notDetermined:
+            return await AVCaptureDevice.requestAccess(for: .video)
+        case .denied, .restricted:
+            return false
+        @unknown default:
+            return false
+        }
+    }
+
     public func openSystemSettings(for kind: PermissionKind) {
         let urlString: String = switch kind {
         case .screenRecording:
@@ -52,6 +67,8 @@ public final class PermissionService: PermissionChecking, Sendable {
             "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
         case .microphone:
             "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+        case .camera:
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"
         }
         guard let url = URL(string: urlString) else { return }
         Task { @MainActor in

@@ -17,11 +17,11 @@ public enum ScreenCaptureError: Error, Sendable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .permissionDenied:
-            return "Screen Recording permission is required."
+            return L10n.t("请先在系统设置中开启屏幕录制权限。", "Screen Recording permission is required.")
         case .noActiveDisplay:
-            return "No active macOS display was found for screen capture."
+            return L10n.t("未检测到可用的 macOS 显示器。", "No active macOS display was found for screen capture.")
         case .jpegEncodingFailed:
-            return "Failed to encode captured screen frame to JPEG."
+            return L10n.t("屏幕画面 JPEG 编码失败。", "Failed to encode captured screen frame to JPEG.")
         }
     }
 }

@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import Foundation
 
@@ -44,6 +45,22 @@ public protocol ScreenCaptureProviding: Sendable {
     func activeDisplayBounds() async -> CGRect
 }
 
+/// Strictly Sendable wrapper around `AVCaptureSession` for rendering `AVCaptureVideoPreviewLayer` on MainActor.
+public final class CameraPreviewSessionHandle: @unchecked Sendable {
+    public let session: AVCaptureSession
+
+    public init(_ session: AVCaptureSession) {
+        self.session = session
+    }
+}
+
+public protocol CameraCaptureProviding: Sendable {
+    func previewSessionHandle() -> CameraPreviewSessionHandle?
+    func start(onFrameJPEG: @escaping @Sendable (Data) -> Void) async throws
+    func stop() async
+    func captureSingleFrameJPEG() async throws -> Data
+}
+
 public protocol AudioDuplexProviding: Sendable {
     func start(
         onInputPCM16k: @escaping @Sendable (Data) -> Void,
@@ -60,13 +77,16 @@ public protocol ComputerUseExecuting: Sendable {
     func execute(
         _ action: ComputerUseAction,
         in displayBounds: CGRect,
-        speed: SpeedPreset,
+        speed: ActionSpeed,
         onOverlayEffect: @escaping @Sendable (OverlayEffectKind) -> Void
     ) async throws
 }
 
 public enum HumanControlEvent: Sendable, Equatable {
     case toggleCapsuleHotkey
+    case toggleInputModeHotkey
+    case approveConfirmationTab
+    case cancelConfirmationEscape
     case doubleEscapeAbort
     case physicalMouseTakeover(location: CGPoint)
 }
@@ -75,6 +95,11 @@ public protocol HumanControlMonitoring: Sendable {
     func start(onEvent: @escaping @Sendable (HumanControlEvent) -> Void) async throws
     func stop() async
     func setAgentActing(_ acting: Bool) async
+    func setAwaitingConfirmation(_ awaiting: Bool) async
+}
+
+public extension HumanControlMonitoring {
+    func setAwaitingConfirmation(_ awaiting: Bool) async {}
 }
 
 public protocol PermissionChecking: Sendable {
@@ -82,7 +107,12 @@ public protocol PermissionChecking: Sendable {
     func requestScreenCaptureAccess() -> Bool
     func requestAccessibilityAccess(prompt: Bool) -> Bool
     func requestMicrophoneAccess() async -> Bool
+    func requestCameraAccess() async -> Bool
     func openSystemSettings(for kind: PermissionKind)
+}
+
+public extension PermissionChecking {
+    func requestCameraAccess() async -> Bool { false }
 }
 
 /// Dependency-injection bundle connecting `OpenSkyDiveOrchestrator` to macOS native services (or mocks in tests).
@@ -92,18 +122,21 @@ public struct ServiceBundle: Sendable {
     public let computerUse: any ComputerUseExecuting
     public let humanControl: any HumanControlMonitoring
     public let permissions: any PermissionChecking
+    public let cameraCapture: (any CameraCaptureProviding)?
 
     public init(
         screenCapture: any ScreenCaptureProviding,
         audioDuplex: any AudioDuplexProviding,
         computerUse: any ComputerUseExecuting,
         humanControl: any HumanControlMonitoring,
-        permissions: any PermissionChecking
+        permissions: any PermissionChecking,
+        cameraCapture: (any CameraCaptureProviding)? = nil
     ) {
         self.screenCapture = screenCapture
         self.audioDuplex = audioDuplex
         self.computerUse = computerUse
         self.humanControl = humanControl
         self.permissions = permissions
+        self.cameraCapture = cameraCapture
     }
 }

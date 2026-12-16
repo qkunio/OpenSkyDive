@@ -2,8 +2,9 @@ import AppKit
 import CoreGraphics
 import SwiftUI
 
-/// Full-screen, 100% click-through transparent spatial overlay (`ignoresMouseEvents = true`, `level = .screenSaver`, `sharingType = .none`).
-/// Tracks the target display's exact logical bounds (automatically handling display reconfiguration).
+/// Full-screen, 100% click-through transparent spatial overlay canvas (`ignoresMouseEvents = true`, `level = .screenSaver`).
+/// Keeps default `sharingType = .readOnly` so user screenshots and QA captures show Skydive annotations cleanly while
+/// `ScreenCaptureService` excludes OpenSkyDive's own PID via `SCContentFilter`.
 @MainActor
 public final class SpatialOverlayPanel: NSPanel {
     public private(set) var targetDisplayID: CGDirectDisplayID
@@ -46,8 +47,8 @@ public final class SpatialOverlayPanel: NSPanel {
             .stationary,
             .ignoresCycle
         ]
-        // Defense-in-depth so ScreenCaptureKit never captures our own border aura or annotations.
-        sharingType = .none
+        // Keep default `sharingType = .readOnly` — ScreenCaptureService already excludes our PID cleanly.
+        sharingType = .readOnly
     }
 
     public override var canBecomeKey: Bool { false }

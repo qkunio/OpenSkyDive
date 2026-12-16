@@ -1,0 +1,424 @@
+import AppKit
+import OpenSkyDiveCore
+import SwiftUI
+
+/// Clean 4-Step First-Launch Native macOS Onboarding Window (`520×640pt`).
+/// Compactly proportioned so ALL 4 steps (including API Key input & draggable Accessibility icon helper)
+/// fit 100% cleanly inside `520×640pt` with zero cut-off or scrollbar, auto-localized via `L10n`.
+public struct OnboardingView: View {
+    @Bindable public var orchestrator: OpenSkyDiveOrchestrator
+    public let onStartOpenSkyDive: () -> Void
+    public let onTryVisualDemo: () -> Void
+
+    @State private var apiKeyDraft: String = ""
+    @State private var revealKey: Bool = false
+    @State private var showKeyInput: Bool = false
+    @State private var skippedMicrophone: Bool = false
+    @State private var savedFlash: Bool = false
+
+    public init(
+        orchestrator: OpenSkyDiveOrchestrator,
+        onStartOpenSkyDive: @escaping () -> Void,
+        onTryVisualDemo: @escaping () -> Void
+    ) {
+        self.orchestrator = orchestrator
+        self.onStartOpenSkyDive = onStartOpenSkyDive
+        self.onTryVisualDemo = onTryVisualDemo
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 13) {
+                heroHeader
+
+                VStack(spacing: 8) {
+                    apiKeyStepRow
+                    screenRecordingStepRow
+                    accessibilityStepRow
+                    microphoneStepRow
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+
+            Spacer(minLength: 0)
+
+            Divider()
+
+            footerBar
+                .padding(.horizontal, 22)
+                .padding(.vertical, 13)
+                .background(DesignTokens.Colors.bgSurface.opacity(0.65))
+        }
+        .frame(width: 520, height: 640)
+        .background(DesignTokens.Colors.bgPage)
+        .onAppear {
+            orchestrator.refreshPermissions()
+            if !orchestrator.permissions.apiKeyConfigured {
+                showKeyInput = true
+            }
+        }
+        .task {
+            // Live 1.0s TCC polling so checkmarks turn vibrant green the instant user toggles System Settings.
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                orchestrator.refreshPermissions()
+            }
+        }
+    }
+
+    // MARK: - Hero Header (Tightly Proportioned 56pt Orb so All 4 Steps Fit Without Scrolling!)
+
+    private var heroHeader: some View {
+        VStack(spacing: 6) {
+            SkydiveOrbView(state: .listening, size: 56, audioLevel: 0.25)
+
+            Text(L10n.t("你好，OpenSkyDive", "Meet OpenSkyDive"))
+                .font(.system(size: 21, weight: .bold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+
+            Text(L10n.t("看屏、开口，实时操控你的 Mac", "Control your Mac by voice or text."))
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - Step 1: Gemini API Key
+
+    private var apiKeyStepRow: some View {
+        let ready = orchestrator.permissions.apiKeyConfigured
+        return stepCard(
+            stepNumber: 1,
+            title: L10n.t("Gemini API 密钥", "Gemini API Key"),
+            subtitle: L10n.t("由本机直连 Gemini 4 Live 实时多模态服务。", "Connects directly to Gemini 4 Live from your Mac."),
+            isReady: ready
+        ) {
+            if ready && !showKeyInput {
+                HStack(spacing: 8) {
+                    if orchestrator.isUsingEnvironmentAPIKey {
+                        Label(
+                            L10n.t("环境变量已就绪", "Detected from GEMINI_API_KEY"),
+                            systemImage: "checkmark.seal.fill"
+                        )
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(DesignTokens.Colors.stateReady)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(Capsule().fill(DesignTokens.Colors.stateReady.opacity(0.14)))
+                    } else {
+                        Label(
+                            L10n.t("已安全保存在本机", "Saved securely on this Mac"),
+                            systemImage: "lock.fill"
+                        )
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(DesignTokens.Colors.stateReady)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(Capsule().fill(DesignTokens.Colors.stateReady.opacity(0.14)))
+                    }
+                    Spacer()
+                    Button(L10n.t("更换", "Change")) {
+                        withAnimation(DesignTokens.Motion.springSnappy) {
+                            showKeyInput = true
+                        }
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 12, weight: .medium))
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Group {
+                            if revealKey {
+                                TextField(L10n.t("粘贴 GEMINI_API_KEY", "Paste GEMINI_API_KEY…"), text: $apiKeyDraft)
+                            } else {
+                                SecureField(L10n.t("粘贴 GEMINI_API_KEY", "Paste GEMINI_API_KEY…"), text: $apiKeyDraft)
+                            }
+                        }
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+                        .onSubmit { saveKey() }
+
+                        Button {
+                            revealKey.toggle()
+                        } label: {
+                            Image(systemName: revealKey ? "eye.slash" : "eye")
+                                .font(.system(size: 12))
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button(savedFlash ? L10n.t("已保存", "Saved") : L10n.t("保存", "Save")) {
+                            saveKey()
+                        }
+                        .buttonStyle(SkydivePrimaryButtonStyle(compact: true))
+                        .opacity(apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1.0)
+                        .disabled(apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+
+                    HStack {
+                        Link(destination: URL(string: "https://aistudio.google.com/apikey")!) {
+                            HStack(spacing: 4) {
+                                Text(L10n.t("前往 Google AI Studio 获取密钥", "Get a Gemini API key in Google AI Studio"))
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                            }
+                            .font(.system(size: 11.5, weight: .medium))
+                        }
+                        Spacer()
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Step 2: Screen Recording
+
+    private var screenRecordingStepRow: some View {
+        let ready = orchestrator.permissions.screenRecording
+        return stepCard(
+            stepNumber: 2,
+            title: L10n.t("屏幕录制", "Screen Recording"),
+            subtitle: L10n.t("允许实时查看屏幕内容以定位界面元素。", "Lets OpenSkyDive see your screen and locate controls in apps."),
+            isReady: ready
+        ) {
+            HStack {
+                if ready {
+                    statusPill(L10n.t("已开启", "Granted"), color: DesignTokens.Colors.stateReady)
+                } else {
+                    Button(L10n.t("打开系统设置", "Open System Settings")) {
+                        orchestrator.requestPermission(.screenRecording)
+                        orchestrator.openSystemSettings(for: .screenRecording)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                Spacer()
+            }
+        }
+    }
+
+    // MARK: - Step 3: Accessibility + Draggable App Icon Helper
+
+    private var accessibilityStepRow: some View {
+        let ready = orchestrator.permissions.accessibility
+        return stepCard(
+            stepNumber: 3,
+            title: L10n.t("辅助功能（控制 Mac）", "Accessibility (Control Your Mac)"),
+            subtitle: L10n.t("允许执行点击、输入与滚动操作。", "Lets OpenSkyDive click, scroll, and type on your behalf."),
+            isReady: ready
+        ) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    if ready {
+                        statusPill(L10n.t("已开启", "Granted"), color: DesignTokens.Colors.stateReady)
+                    } else {
+                        Button(L10n.t("打开系统设置", "Open System Settings")) {
+                            orchestrator.requestPermission(.accessibility)
+                            orchestrator.openSystemSettings(for: .accessibility)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    Spacer()
+                }
+
+                if !ready {
+                    HStack(spacing: 9) {
+                        SkydiveAppIconBadge(size: 26)
+                            .onDrag {
+                                NSItemProvider(object: Bundle.main.bundleURL as NSURL)
+                            }
+                            .help(L10n.t("拖入系统设置 → 辅助功能列表", "Drag OpenSkyDive straight into System Settings → Accessibility"))
+
+                        Text(L10n.t("若列表中未显示，可直接将此图标拖入系统设置列表。", "Not listed? Drag this icon straight into the System Settings list."))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(DesignTokens.Colors.bgSubtle)
+                    )
+                }
+            }
+        }
+    }
+
+    // MARK: - Step 4: Microphone (Optional)
+
+    private var microphoneStepRow: some View {
+        let ready = orchestrator.permissions.microphone
+        return stepCard(
+            stepNumber: 4,
+            title: L10n.t("麦克风（可选）", "Microphone (Optional)"),
+            subtitle: L10n.t("用于语音指令；仅打字可跳过。", "Speak hands-free — or skip if you prefer typing requests."),
+            isReady: ready || skippedMicrophone,
+            isOptionalSkipped: skippedMicrophone && !ready
+        ) {
+            HStack(spacing: 8) {
+                if ready {
+                    statusPill(L10n.t("已开启", "Granted"), color: DesignTokens.Colors.stateReady)
+                } else if skippedMicrophone {
+                    statusPill(L10n.t("暂不开启（可直接打字）", "Skipped (typing ready)"), color: DesignTokens.Colors.textSecondary)
+                    Button(L10n.t("开启语音", "Enable Voice")) {
+                        skippedMicrophone = false
+                        orchestrator.requestPermission(.microphone)
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 12, weight: .medium))
+                } else {
+                    Button(L10n.t("允许", "Allow")) {
+                        orchestrator.requestPermission(.microphone)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button(L10n.t("暂不开启", "Skip for now")) {
+                        withAnimation(DesignTokens.Motion.springSnappy) {
+                            skippedMicrophone = true
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .padding(.horizontal, 8)
+                }
+                Spacer()
+            }
+        }
+    }
+
+    // MARK: - Footer (Always-Vibrant Primary Blue CTA)
+
+    private var footerBar: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Text(L10n.t("全局快捷键", "Shortcut"))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: true, vertical: false)
+                KeycapChip("⌃ Space", compact: true)
+            }
+
+            Spacer(minLength: 8)
+
+            Button(L10n.t("播放演示", "Try Demo")) {
+                onTryVisualDemo()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .fixedSize(horizontal: true, vertical: false)
+
+            Button {
+                onStartOpenSkyDive()
+            } label: {
+                Text(L10n.t("开始使用 OpenSkyDive", "Start OpenSkyDive"))
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .buttonStyle(SkydivePrimaryButtonStyle())
+            .keyboardShortcut(.defaultAction)
+        }
+    }
+
+    // MARK: - Shared Card Chrome
+
+    private func stepCard<Content: View>(
+        stepNumber: Int,
+        title: String,
+        subtitle: String,
+        isReady: Bool,
+        isOptionalSkipped: Bool = false,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top, spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(
+                            isReady
+                                ? (isOptionalSkipped ? DesignTokens.Colors.textSecondary.opacity(0.16) : DesignTokens.Colors.stateReady.opacity(0.16))
+                                : DesignTokens.Colors.accentPrimary.opacity(0.12)
+                        )
+                        .frame(width: 22, height: 22)
+
+                    if isReady && !isOptionalSkipped {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(DesignTokens.Colors.stateReady)
+                    } else {
+                        Text("\(stepNumber)")
+                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(isOptionalSkipped ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.accentPrimary)
+                    }
+                }
+                .padding(.top, 1)
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    Text(subtitle)
+                        .font(.system(size: 11.5, weight: .regular))
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .lineLimit(2)
+                }
+
+                Spacer()
+            }
+
+            content()
+                .padding(.leading, 32)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(DesignTokens.Colors.bgSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(
+                    isReady && !isOptionalSkipped
+                        ? DesignTokens.Colors.stateReady.opacity(0.32)
+                        : DesignTokens.Colors.hairline,
+                    lineWidth: 1
+                )
+        )
+    }
+
+    private func statusPill(_ title: String, color: Color) -> some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(color)
+                .frame(width: 6, height: 6)
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(color)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 3.5)
+        .background(Capsule().fill(color.opacity(0.12)))
+    }
+
+    private func saveKey() {
+        let trimmed = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        orchestrator.saveAPIKey(trimmed)
+        apiKeyDraft = ""
+        savedFlash = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 850_000_000)
+            savedFlash = false
+            if orchestrator.permissions.apiKeyConfigured {
+                withAnimation(DesignTokens.Motion.springSnappy) {
+                    showKeyInput = false
+                }
+            }
+        }
+    }
+}

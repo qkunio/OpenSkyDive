@@ -112,7 +112,7 @@ public struct GeminiTool: Sendable, Equatable, Codable {
     }
 }
 
-/// Canonical Gemini 4 Desktop Computer Use + OpenSkyDive Spatial/HITL Tool Catalog.
+/// Canonical Gemini 4 Desktop Computer Use (16 live) + Skydive Spatial Overlays (8) + Camera (2) + HITL (2) Tool Catalog.
 public enum GeminiToolCatalog {
     private static let xSchema = GeminiSchema(
         type: "INTEGER",
@@ -124,7 +124,15 @@ public enum GeminiToolCatalog {
     )
     private static let intentSchema = GeminiSchema(
         type: "STRING",
-        description: "Concise explanation of why this action is being performed."
+        description: "Short plain-English 2–5 word task label shown in the HUD (no raw coordinates or code)."
+    )
+    private static let overlayIDSchema = GeminiSchema(
+        type: "STRING",
+        description: "Stable identifier for this overlay (reuse the same id to update, recolor, resize, or check items)."
+    )
+    private static let colorSchema = GeminiSchema(
+        type: "STRING",
+        description: "Optional CSS color name or hex (e.g. 'white', 'green', 'red', 'dark', '#34C759')."
     )
 
     private static var xyIntentParameters: GeminiSchema {
@@ -331,6 +339,201 @@ public enum GeminiToolCatalog {
         return declarations
     }
 
+    /// Rich Skydive Spatial Overlay primitives (8 tools covering cards, arrows, highlights, checklists, sketches, badges, clear).
+    public static func skydiveOverlayDeclarations(
+        behavior: FunctionBehavior = .nonBlocking
+    ) -> [GeminiFunctionDeclaration] {
+        [
+            GeminiFunctionDeclaration(
+                name: "overlay_text_card",
+                description: "Creates or updates a floating rounded Skydive text card on screen. Reuse an existing id to live-edit text, recolor (bg_color/text_color), or resize (font_size/width).",
+                behavior: behavior,
+                parameters: GeminiSchema(
+                    type: "OBJECT",
+                    properties: [
+                        "id": overlayIDSchema,
+                        "text": GeminiSchema(type: "STRING", description: "Card text content."),
+                        "x": xSchema,
+                        "y": ySchema,
+                        "width": GeminiSchema(type: "INTEGER", description: "Optional card width in 0..999 screen units (e.g. 260)."),
+                        "bg_color": colorSchema,
+                        "text_color": colorSchema,
+                        "font_size": GeminiSchema(type: "INTEGER", description: "Optional font size in points (12..48, default 16)."),
+                        "streaming": GeminiSchema(type: "BOOLEAN", description: "Optional. Show trailing streaming dot while generating."),
+                        "intent": intentSchema
+                    ],
+                    required: ["id", "text", "x", "y", "intent"]
+                )
+            ),
+            GeminiFunctionDeclaration(
+                name: "overlay_arrow",
+                description: "Draws a clean vector pointer arrow or curved leader line from (from_x, from_y) to (to_x, to_y).",
+                behavior: behavior,
+                parameters: GeminiSchema(
+                    type: "OBJECT",
+                    properties: [
+                        "id": overlayIDSchema,
+                        "from_x": xSchema,
+                        "from_y": ySchema,
+                        "to_x": xSchema,
+                        "to_y": ySchema,
+                        "color": colorSchema,
+                        "curved": GeminiSchema(type: "BOOLEAN", description: "Optional. Draw a subtle hand-drawn curved arrow (default true)."),
+                        "intent": intentSchema
+                    ],
+                    required: ["id", "from_x", "from_y", "to_x", "to_y", "intent"]
+                )
+            ),
+            GeminiFunctionDeclaration(
+                name: "overlay_circle_highlight",
+                description: "Draws a highlight circle, rounded box, or spotlight around a UI control at (x, y).",
+                behavior: behavior,
+                parameters: GeminiSchema(
+                    type: "OBJECT",
+                    properties: [
+                        "id": overlayIDSchema,
+                        "x": xSchema,
+                        "y": ySchema,
+                        "radius": GeminiSchema(type: "INTEGER", description: "Optional radius in 0..999 units (default 48)."),
+                        "width": GeminiSchema(type: "INTEGER", description: "Optional width in 0..999 units for box highlights."),
+                        "height": GeminiSchema(type: "INTEGER", description: "Optional height in 0..999 units for box highlights."),
+                        "color": colorSchema,
+                        "style": GeminiSchema(
+                            type: "STRING",
+                            description: "Highlight shape style.",
+                            enumValues: ["circle", "box", "spotlight"]
+                        ),
+                        "intent": intentSchema
+                    ],
+                    required: ["id", "x", "y", "intent"]
+                )
+            ),
+            GeminiFunctionDeclaration(
+                name: "overlay_checklist",
+                description: "Displays a floating multi-step Skydive checklist on screen whose items can be checked off with animated green checkmarks.",
+                behavior: behavior,
+                parameters: GeminiSchema(
+                    type: "OBJECT",
+                    properties: [
+                        "id": overlayIDSchema,
+                        "title": GeminiSchema(type: "STRING", description: "Short checklist title."),
+                        "items": GeminiSchema(
+                            type: "ARRAY",
+                            description: "Ordered list of concise step descriptions.",
+                            items: GeminiSchema(type: "STRING")
+                        ),
+                        "x": xSchema,
+                        "y": ySchema,
+                        "intent": intentSchema
+                    ],
+                    required: ["id", "title", "items", "x", "y", "intent"]
+                )
+            ),
+            GeminiFunctionDeclaration(
+                name: "overlay_check_item",
+                description: "Checks (or unchecks) an item by zero-based index in an existing overlay_checklist, animating a green checkmark.",
+                behavior: behavior,
+                parameters: GeminiSchema(
+                    type: "OBJECT",
+                    properties: [
+                        "id": overlayIDSchema,
+                        "index": GeminiSchema(type: "INTEGER", description: "Zero-based item index to mark checked."),
+                        "checked": GeminiSchema(type: "BOOLEAN", description: "Optional. Checked state (default true)."),
+                        "intent": intentSchema
+                    ],
+                    required: ["id", "index", "intent"]
+                )
+            ),
+            GeminiFunctionDeclaration(
+                name: "overlay_sketch",
+                description: "Draws freehand vector sketch strokes directly on the desktop canvas (e.g. diagrams, icons, visual ideas).",
+                behavior: behavior,
+                parameters: GeminiSchema(
+                    type: "OBJECT",
+                    properties: [
+                        "id": overlayIDSchema,
+                        "paths": GeminiSchema(
+                            type: "ARRAY",
+                            description: "List of strokes; each stroke is a list of [x, y] normalized 0..999 integer pairs.",
+                            items: GeminiSchema(
+                                type: "ARRAY",
+                                items: GeminiSchema(
+                                    type: "ARRAY",
+                                    items: GeminiSchema(type: "INTEGER")
+                                )
+                            )
+                        ),
+                        "label": GeminiSchema(type: "STRING", description: "Optional short caption below the sketch."),
+                        "x": xSchema,
+                        "y": ySchema,
+                        "color": colorSchema,
+                        "intent": intentSchema
+                    ],
+                    required: ["id", "paths", "x", "y", "intent"]
+                )
+            ),
+            GeminiFunctionDeclaration(
+                name: "overlay_badge_label",
+                description: "Places a frameless AR-style floating label badge at (x, y) (e.g. live scoreboard or marker).",
+                behavior: behavior,
+                parameters: GeminiSchema(
+                    type: "OBJECT",
+                    properties: [
+                        "id": overlayIDSchema,
+                        "text": GeminiSchema(type: "STRING", description: "Short badge text."),
+                        "x": xSchema,
+                        "y": ySchema,
+                        "color": colorSchema,
+                        "intent": intentSchema
+                    ],
+                    required: ["id", "text", "x", "y", "intent"]
+                )
+            ),
+            GeminiFunctionDeclaration(
+                name: "overlay_clear",
+                description: "Removes a specific overlay by id, or removes all overlays when id is omitted or 'all'.",
+                behavior: behavior,
+                parameters: GeminiSchema(
+                    type: "OBJECT",
+                    properties: [
+                        "id": GeminiSchema(type: "STRING", description: "Optional overlay id to remove, or 'all' to clear everything."),
+                        "intent": intentSchema
+                    ],
+                    required: ["intent"]
+                )
+            )
+        ]
+    }
+
+    /// Floating webcam preview primitives for reading physical handwritten notes or objects.
+    public static func cameraDeclarations(
+        behavior: FunctionBehavior = .nonBlocking
+    ) -> [GeminiFunctionDeclaration] {
+        [
+            GeminiFunctionDeclaration(
+                name: "open_camera_preview",
+                description: "Opens a borderless floating webcam preview window and streams webcam frames so you can read physical notes or objects held up to the Mac camera.",
+                behavior: behavior,
+                parameters: GeminiSchema(
+                    type: "OBJECT",
+                    properties: ["intent": intentSchema],
+                    required: ["intent"]
+                )
+            ),
+            GeminiFunctionDeclaration(
+                name: "close_camera_preview",
+                description: "Closes the floating webcam preview window and stops webcam frame streaming.",
+                behavior: behavior,
+                parameters: GeminiSchema(
+                    type: "OBJECT",
+                    properties: ["intent": intentSchema],
+                    required: ["intent"]
+                )
+            )
+        ]
+    }
+
+    /// Legacy spatial annotation declarations preserved for backward compatibility.
     public static func guideAnnotationDeclarations(
         behavior: FunctionBehavior = .nonBlocking
     ) -> [GeminiFunctionDeclaration] {
@@ -377,12 +580,12 @@ public enum GeminiToolCatalog {
         [
             GeminiFunctionDeclaration(
                 name: "request_confirmation",
-                description: "Pauses before a high-stakes or irreversible action (sending messages, deleting files, payments, legal terms) and displays an inline confirm prompt at (x, y).",
+                description: "Pauses before a high-stakes or irreversible action (sending messages, deleting files, payments, legal terms), hovers (x, y), and shows an inline 'Tab to <action> now' confirmation popover.",
                 behavior: behavior,
                 parameters: GeminiSchema(
                     type: "OBJECT",
                     properties: [
-                        "action_summary": GeminiSchema(type: "STRING", description: "Short summary of the pending action (e.g. 'Send email')."),
+                        "action_summary": GeminiSchema(type: "STRING", description: "Short verb phrase for the pending action (e.g. 'send email', 'delete file')."),
                         "reason": GeminiSchema(type: "STRING", description: "Why user confirmation is required."),
                         "x": xSchema,
                         "y": ySchema
@@ -405,17 +608,18 @@ public enum GeminiToolCatalog {
         ]
     }
 
-    public static func tools(for mode: AgentMode, tier: ReasoningTier) -> [GeminiTool] {
+    public static func tools(for mode: AgentMode, tier: ModelSpeed) -> [GeminiTool] {
         switch mode {
         case .voice:
             return []
         case .guide:
-            return [GeminiTool(functionDeclarations: guideAnnotationDeclarations())]
+            return [GeminiTool(functionDeclarations: skydiveOverlayDeclarations() + cameraDeclarations())]
         case .act:
             switch tier {
-            case .fast, .deep:
+            case .fastest, .default:
                 let all = desktopComputerUseDeclarations(includeTakeScreenshot: false)
-                    + guideAnnotationDeclarations()
+                    + skydiveOverlayDeclarations()
+                    + cameraDeclarations()
                     + hitlSafetyDeclarations()
                 return [GeminiTool(functionDeclarations: all)]
             case .nativeCU:
@@ -432,8 +636,10 @@ public enum GeminiToolCatalog {
 public struct GeminiLiveSessionConfig: Sendable, Equatable {
     public var model: String
     public var mode: AgentMode
-    public var reasoningTier: ReasoningTier
+    public var reasoningTier: ModelSpeed
     public var voice: GeminiVoice
+    public var responseStyle: ResponseStyle
+    public var customInstructions: String
     public var proactiveVideo: Bool
     public var mediaResolution: String
     public var sessionResumptionHandle: String?
@@ -442,8 +648,10 @@ public struct GeminiLiveSessionConfig: Sendable, Equatable {
     public init(
         model: String = OpenSkyDiveConstants.defaultModel,
         mode: AgentMode = .act,
-        reasoningTier: ReasoningTier = .fast,
+        reasoningTier: ModelSpeed = .fastest,
         voice: GeminiVoice = .kore,
+        responseStyle: ResponseStyle = .cardsAndVoice,
+        customInstructions: String = "",
         proactiveVideo: Bool = true,
         mediaResolution: String = "MEDIA_RESOLUTION_HIGH",
         sessionResumptionHandle: String? = nil,
@@ -453,6 +661,8 @@ public struct GeminiLiveSessionConfig: Sendable, Equatable {
         self.mode = mode
         self.reasoningTier = reasoningTier
         self.voice = voice
+        self.responseStyle = responseStyle
+        self.customInstructions = customInstructions
         self.proactiveVideo = proactiveVideo
         self.mediaResolution = mediaResolution
         self.sessionResumptionHandle = sessionResumptionHandle
@@ -460,7 +670,12 @@ public struct GeminiLiveSessionConfig: Sendable, Equatable {
     }
 
     public func makeSetupMessage() -> BidiClientMessage {
-        let prompt = systemInstructionOverride ?? SystemPrompts.instruction(for: mode, tier: reasoningTier)
+        let prompt = systemInstructionOverride ?? SystemPrompts.instruction(
+            for: mode,
+            tier: reasoningTier,
+            responseStyle: responseStyle,
+            customInstructions: customInstructions
+        )
         let tools = GeminiToolCatalog.tools(for: mode, tier: reasoningTier)
         let setup = BidiGenerateContentSetup(
             model: model,

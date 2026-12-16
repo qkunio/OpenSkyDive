@@ -5,7 +5,7 @@ import Synchronization
 
 /// Native macOS CGEvent executor implementing all 16 official Gemini 4 Desktop Computer Use
 /// actuation primitives with `0–999` logical coordinate denormalization, synthetic event tagging,
-/// Retina-safe movement, chunked Unicode typing, and synchronized Spatial Overlay effects.
+/// Retina-safe movement paced by `ActionSpeed`, chunked Unicode typing, and synchronized overlay effects.
 public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendable {
     private struct KeyState {
         var heldModifierFlags: CGEventFlags = []
@@ -21,7 +21,7 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
     public func execute(
         _ action: ComputerUseAction,
         in displayBounds: CGRect,
-        speed: SpeedPreset,
+        speed: ActionSpeed,
         onOverlayEffect: @escaping @Sendable (OverlayEffectKind) -> Void
     ) async throws {
         let bounds = (displayBounds.width > 0 && displayBounds.height > 0)
@@ -95,7 +95,7 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
 
         case .pressKey(let key, _):
             onOverlayEffect(.keycapHUD(keys: [Self.displayGlyph(for: key)], typedPreview: nil))
-            await executePressKey(key)
+            await executePressKey(key, speed: speed)
 
         case .keyDown(let key, _):
             onOverlayEffect(.keycapHUD(keys: [Self.displayGlyph(for: key)], typedPreview: nil))
@@ -114,8 +114,14 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
             onOverlayEffect(.scrollPulse(at: point, direction: direction))
             await performScroll(direction: direction, magnitudeInPixels: magnitudeInPixels, bounds: bounds, speed: speed)
 
-        case .takeScreenshot, .annotateScreen, .clearAnnotations, .requestConfirmation, .yieldToUser:
-            // Non-actuation primitives handled by Orchestrator / Overlay
+        case .takeScreenshot,
+             .overlayTextCard, .overlayArrow, .overlayCircleHighlight,
+             .overlayChecklist, .overlayCheckItem, .overlaySketch,
+             .overlayBadgeLabel, .overlayClear,
+             .openCameraPreview, .closeCameraPreview,
+             .annotateScreen, .clearAnnotations,
+             .requestConfirmation, .yieldToUser:
+            // Non-actuation primitives handled by Orchestrator / Overlay / Camera
             break
         }
     }
@@ -152,7 +158,7 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
     private func glideMouse(
         to target: CGPoint,
         normalized: NormalizedPoint,
-        speed: SpeedPreset,
+        speed: ActionSpeed,
         onOverlayEffect: @escaping @Sendable (OverlayEffectKind) -> Void
     ) async {
         let duration = speed.cursorGlideDuration
@@ -170,13 +176,13 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
             return
         }
 
-        let steps = speed == .normal ? 14 : 7
+        let steps = max(1, speed.glideSteps)
         let stepNs = UInt64((duration / Double(steps)) * 1_000_000_000)
 
         for i in 1...steps {
             if Task.isCancelled { return }
             let t = Double(i) / Double(steps)
-            // Ease-out cubic for aerodynamic cursor feel
+            // Ease-out cubic for natural macOS cursor glide
             let eased = 1.0 - pow(1.0 - t, 3.0)
             let p = CGPoint(
                 x: start.x + (target.x - start.x) * eased,
@@ -208,21 +214,13 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
         }
     }
 
-    private func performDrag(from start: CGPoint, to end: CGPoint, speed: SpeedPreset) async {
+    private func performDrag(from start: CGPoint, to end: CGPoint, speed: ActionSpeed) async {
         try? await Task.sleep(for: .milliseconds(20))
         postMouseEvent(type: .leftMouseDown, at: start, button: .left, clickState: 1)
         try? await Task.sleep(for: .milliseconds(25))
 
-        let steps: Int = switch speed {
-        case .normal: 20
-        case .fast: 12
-        case .instant: 6
-        }
-        let stepDelayMs: Int = switch speed {
-        case .normal: 10
-        case .fast: 6
-        case .instant: 3
-        }
+        let steps = max(1, speed.dragSteps)
+        let stepDelayMs = speed.dragStepDelayMs
 
         for i in 1...steps {
             if Task.isCancelled { break }
@@ -232,7 +230,9 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
                 y: start.y + (end.y - start.y) * t
             )
             postMouseEvent(type: .leftMouseDragged, at: p, button: .left)
-            try? await Task.sleep(for: .milliseconds(stepDelayMs))
+            if stepDelayMs > 0 {
+                try? await Task.sleep(for: .milliseconds(stepDelayMs))
+            }
         }
 
         postMouseEvent(type: .leftMouseUp, at: end, button: .left, clickState: 1)
@@ -242,7 +242,7 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
         direction: ScrollDirection,
         magnitudeInPixels: Int,
         bounds: CGRect,
-        speed: SpeedPreset
+        speed: ActionSpeed
     ) async {
         // Gemini 4 scroll magnitude_in_pixels is normalized 0..999 relative to screen axis
         let axisSize = (direction == .up || direction == .down) ? bounds.height : bounds.width
@@ -259,7 +259,7 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
         case .right: (-totalPixels, 0)
         }
 
-        let chunks: Int32 = speed == .instant ? 3 : 8
+        let chunks = max(1, speed.scrollChunks)
         let stepX = dxTotal / chunks
         let stepY = dyTotal / chunks
         let remX = dxTotal - stepX * chunks
@@ -279,8 +279,8 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
             ) {
                 tagAndPost(event)
             }
-            if speed != .instant {
-                try? await Task.sleep(for: .milliseconds(12))
+            if speed.scrollStepDelayMs > 0 {
+                try? await Task.sleep(for: .milliseconds(speed.scrollStepDelayMs))
             }
         }
     }
@@ -291,23 +291,20 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
         keyStateLock.withLock { $0.heldModifierFlags }
     }
 
-    private func typeUnicodeText(_ text: String, speed: SpeedPreset) async {
-        let chunkDelayMs: Int = switch speed {
-        case .normal: 12
-        case .fast: 6
-        case .instant: 2
-        }
+    private func typeUnicodeText(_ text: String, speed: ActionSpeed) async {
+        let chunkDelayMs = speed.typingChunkDelayMs
+        let maxChunkUnits = speed == .deliberate ? 4 : 16
 
         var utf16Buffer: [UniChar] = []
 
         func flushBuffer() async {
             guard !utf16Buffer.isEmpty else { return }
             // macOS CGEvent.keyboardSetUnicodeString reliably caps at 20 UTF-16 code units per event;
-            // chunk safely at <= 16 code units.
+            // chunk safely at <= 16 code units (or smaller chunks in Deliberate mode for readability).
             var index = 0
             while index < utf16Buffer.count {
                 if Task.isCancelled { return }
-                let end = min(index + 16, utf16Buffer.count)
+                let end = min(index + maxChunkUnits, utf16Buffer.count)
                 var slice = Array(utf16Buffer[index..<end])
                 if let down = CGEvent(keyboardEventSource: eventSource, virtualKey: 0, keyDown: true),
                    let up = CGEvent(keyboardEventSource: eventSource, virtualKey: 0, keyDown: false) {
@@ -339,11 +336,11 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
         await flushBuffer()
     }
 
-    private func executePressKey(_ key: String) async {
+    private func executePressKey(_ key: String, speed: ActionSpeed) async {
         if let keyCode = Self.keyCode(for: key) {
             await pressSingleVirtualKey(keyCode, flags: currentHeldFlags())
         } else if key.count == 1 {
-            await typeUnicodeText(key, speed: .fast)
+            await typeUnicodeText(key, speed: speed)
         }
     }
 

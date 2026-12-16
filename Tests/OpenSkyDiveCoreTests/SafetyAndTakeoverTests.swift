@@ -4,7 +4,7 @@ import Foundation
 import Testing
 @testable import OpenSkyDiveCore
 
-@Suite("Safety Classifier & Physical Mouse Takeover Detector")
+@Suite("Safety Classifier, Voice Confirmation & Physical Mouse Takeover Detector")
 struct SafetyAndTakeoverTests {
 
     // MARK: - Safety Heuristic Classifier
@@ -31,8 +31,8 @@ struct SafetyAndTakeoverTests {
         }
     }
 
-    @Test("Allows benign clicks, navigation, hotkeys, typing, and annotations without friction")
-    func allowsBenignActions() {
+    @Test("Allows benign clicks, navigation, hotkeys, typing, Skydive overlays, and camera previews without friction")
+    func allowsBenignActionsAndOverlays() {
         let benignActions: [ComputerUseAction] = [
             .click(point: NormalizedPoint(x: 500, y: 250), intent: "Click Search bar"),
             .click(point: NormalizedPoint(x: 750, y: 750), intent: "Click Save Document button"),
@@ -44,7 +44,17 @@ struct SafetyAndTakeoverTests {
             .hotkey(keys: ["Command", "Return"], intent: "Insert page break"),
             .scroll(point: NormalizedPoint(x: 500, y: 500), direction: .down, magnitudeInPixels: 300, intent: "Scroll email list"),
             .move(point: NormalizedPoint(x: 250, y: 750), intent: "Hover Delete button"),
-            .annotateScreen(shape: .circle, point: NormalizedPoint(x: 250, y: 750), endPoint: nil, radius: 48, label: "Delete", intent: "Highlight Delete button")
+            .annotateScreen(shape: .circle, point: NormalizedPoint(x: 250, y: 750), endPoint: nil, radius: 48, label: "Delete", intent: "Highlight Delete button"),
+            .overlayTextCard(id: "c1", text: "Click Send to finish", point: NormalizedPoint(x: 400, y: 300), width: 260, bgColor: "green", textColor: nil, fontSize: 16, streaming: false, intent: "Explain Delete button"),
+            .overlayArrow(id: "a1", from: NormalizedPoint(x: 400, y: 300), to: NormalizedPoint(x: 250, y: 750), color: "white", curved: true, intent: "Point at Delete"),
+            .overlayCircleHighlight(id: "h1", point: NormalizedPoint(x: 250, y: 750), radius: 40, width: nil, height: nil, color: "blue", style: .circle, intent: "Circle Delete"),
+            .overlayChecklist(id: "l1", title: "Delete old drafts", items: ["Select", "Delete"], point: NormalizedPoint(x: 500, y: 300), intent: "Show checklist"),
+            .overlayCheckItem(id: "l1", index: 0, checked: true, intent: "Check step"),
+            .overlaySketch(id: "s1", paths: [[NormalizedPoint(x: 100, y: 100), NormalizedPoint(x: 200, y: 200)]], label: "Diagram", point: NormalizedPoint(x: 100, y: 100), color: "white", intent: "Draw sketch"),
+            .overlayBadgeLabel(id: "b1", text: "Step 1", point: NormalizedPoint(x: 100, y: 100), color: "dark", intent: "Add badge"),
+            .overlayClear(id: "all", intent: "Clear overlays"),
+            .openCameraPreview(intent: "Open camera"),
+            .closeCameraPreview(intent: "Close camera")
         ]
 
         for action in benignActions {
@@ -71,12 +81,33 @@ struct SafetyAndTakeoverTests {
         #expect(blockEval.isBuiltInDecision == true)
     }
 
-    // MARK: - Physical Mouse Takeover & Double-Escape Abort Detector
+    // MARK: - Voice Confirmation Matcher
+
+    @Test("Matches English and Chinese affirmative/negative voice confirmation phrases with negative safety precedence")
+    func voiceConfirmationMatching() {
+        let approves = ["yes", "Yes!", "go ahead", "Go ahead and send it", "confirm", "ok", "okay", "do it", "好的", "发吧", "确认"]
+        for phrase in approves {
+            #expect(VoiceConfirmationMatcher.match(phrase) == .approve, "Expected .approve for '\(phrase)'")
+        }
+
+        let rejects = ["no", "cancel", "stop", "don't", "do not send it", "no, go ahead", "wait", "算了", "取消", "不要"]
+        for phrase in rejects {
+            #expect(VoiceConfirmationMatcher.match(phrase) == .reject, "Expected .reject for '\(phrase)'")
+        }
+
+        let neutral = ["", "   ", "what is the weather?", "change the color to blue", "yesterday"]
+        for phrase in neutral {
+            #expect(VoiceConfirmationMatcher.match(phrase) == nil, "Expected nil for '\(phrase)'")
+        }
+    }
+
+    // MARK: - Physical Mouse Takeover, Confirmation Tab/Esc & Double-Escape Abort Detector
 
     @Test("Ignores synthetic OpenSkyDive CGEvents stamped with syntheticEventMagic")
     func ignoresSyntheticEvents() {
         var detector = HumanTakeoverDetector()
         detector.setAgentActing(true)
+        detector.setAwaitingConfirmation(true)
 
         let magic = OpenSkyDiveConstants.syntheticEventMagic
 
@@ -86,10 +117,39 @@ struct SafetyAndTakeoverTests {
         #expect(detector.processMouseEvent(isClick: true, location: CGPoint(x: 600, y: 400), eventSourceUserData: magic, timestamp: 1.06) == nil)
         #expect(detector.isAgentActing == true)
 
-        // Synthetic Escape presses must NEVER trigger abort
+        // Synthetic Tab or Escape presses must NEVER trigger confirmation or abort
+        #expect(detector.processKeyDown(keyCode: Int64(kVK_Tab), hasModifierKeys: false, eventSourceUserData: magic, timestamp: 1.50) == nil)
+        #expect(detector.isAwaitingConfirmation == true)
         #expect(detector.processKeyDown(keyCode: Int64(kVK_Escape), eventSourceUserData: magic, timestamp: 2.00) == nil)
         #expect(detector.processKeyDown(keyCode: Int64(kVK_Escape), eventSourceUserData: magic, timestamp: 2.10) == nil)
         #expect(detector.isAgentActing == true)
+    }
+
+    @Test("Intercepts unmodified Tab/Esc ONLY while awaiting confirmation (never swallows Cmd+Tab)")
+    func confirmationTabAndEscapeInterception() {
+        var detector = HumanTakeoverDetector()
+
+        // When NOT awaiting confirmation, Tab is ignored
+        #expect(detector.processKeyDown(keyCode: Int64(kVK_Tab), hasModifierKeys: false, eventSourceUserData: 0, timestamp: 1.0) == nil)
+
+        // When awaiting confirmation: Cmd+Tab (app switcher) must NOT trigger approval
+        detector.setAwaitingConfirmation(true)
+        #expect(detector.processKeyDown(keyCode: Int64(kVK_Tab), hasModifierKeys: true, eventSourceUserData: 0, timestamp: 1.5) == nil)
+        #expect(detector.isAwaitingConfirmation == true)
+
+        // Unmodified Tab approves immediately and clears confirmation flag
+        let approve = detector.processKeyDown(keyCode: Int64(kVK_Tab), hasModifierKeys: false, eventSourceUserData: 0, timestamp: 2.0)
+        #expect(approve == .approveConfirmationTab)
+        #expect(detector.isAwaitingConfirmation == false)
+
+        // Subsequent Tab is ignored again
+        #expect(detector.processKeyDown(keyCode: Int64(kVK_Tab), hasModifierKeys: false, eventSourceUserData: 0, timestamp: 2.1) == nil)
+
+        // Unmodified Escape cancels confirmation immediately
+        detector.setAwaitingConfirmation(true)
+        let cancel = detector.processKeyDown(keyCode: Int64(kVK_Escape), hasModifierKeys: false, eventSourceUserData: 0, timestamp: 3.0)
+        #expect(cancel == .cancelConfirmationEscape)
+        #expect(detector.isAwaitingConfirmation == false)
     }
 
     @Test("Real click yields immediately while acting, ignored while idle")

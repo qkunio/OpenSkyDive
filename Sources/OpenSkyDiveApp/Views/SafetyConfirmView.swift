@@ -1,12 +1,17 @@
 import OpenSkyDiveCore
 import SwiftUI
 
-/// Interactive safety-confirmation bar rendered in `SafetyConfirmPanel` right beside the pulsing amber target reticle.
-/// Displays a self-explanatory category icon badge, ultra-short action summary, and `[✕ Esc]` / `[✓ ⏎]` buttons.
+/// Exact OpenAI Skydive contextual in-place Safety Confirmation Popover:
+/// Dark charcoal rounded popover (`#1A1B1E`, `cornerRadius: 12`) with crisp drop shadow inside generous
+/// transparent panel padding and a downward-pointing triangle caret aimed directly at the hovered target button:
+/// `[✓ white circle badge] Tab to <action> now` + subtle clickable Approve / Cancel buttons.
 public struct SafetyConfirmView: View {
     public let confirmation: PendingConfirmation
     public let onApprove: () -> Void
     public let onReject: () -> Void
+
+    @State private var isApproveHovered: Bool = false
+    @State private var isCancelHovered: Bool = false
 
     public init(
         confirmation: PendingConfirmation,
@@ -18,109 +23,85 @@ public struct SafetyConfirmView: View {
         self.onReject = onReject
     }
 
-    private var categoryIcon: String {
-        switch confirmation.category {
-        case .financialTransactions: return "creditcard.trianglebadge.exclamationmark"
-        case .sensitiveDataModification, .dataModification: return "doc.badge.gearshape.fill"
-        case .communicationTool: return "paperplane.fill"
-        case .accountCreation: return "person.badge.plus"
-        case .userConsentManagement: return "hand.raised.square.fill"
-        case .legalTermsAndAgreements: return "signature"
-        case .securityAndIdentity: return "lock.shield.fill"
-        case .destructiveAction: return "trash.fill"
-        case .general: return "exclamationmark.shield.fill"
-        }
-    }
-
-    private var shortSummary: String {
-        let raw = confirmation.actionSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty else { return confirmation.toolName }
-        return raw.count > 28 ? String(raw.prefix(27)) + "…" : raw
-    }
-
     public var body: some View {
-        HStack(spacing: 10) {
-            // Category icon badge
-            ZStack {
-                Circle()
-                    .fill(DesignTokens.Colors.stateWarn.opacity(0.20))
-                    .frame(width: 30, height: 30)
-                Image(systemName: categoryIcon)
-                    .font(.system(size: 13.5, weight: .bold))
-                    .foregroundStyle(DesignTokens.Colors.stateWarn)
-            }
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                // Clickable primary approve area: `[✓ white circle badge] Tab to <action> now`
+                Button(action: onApprove) {
+                    HStack(spacing: 8) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.white)
+                                .frame(width: 20, height: 20)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10.5, weight: .black))
+                                .foregroundStyle(DesignTokens.Colors.safetyPopoverBg)
+                        }
 
-            // Ultra-short action summary
-            VStack(alignment: .leading, spacing: 1) {
-                Text(shortSummary)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .lineLimit(1)
-                Text(confirmation.toolName)
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 4)
-
-            // Reject [✕ Esc]
-            Button(action: onReject) {
-                HStack(spacing: 4) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .bold))
-                    Text("Esc")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        Text(confirmation.tabPromptLabel)
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(Color.white)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .padding(.vertical, 5)
+                    .padding(.leading, 4)
+                    .padding(.trailing, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.white.opacity(isApproveHovered ? 0.12 : 0.0))
+                    )
                 }
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .background(
-                    Capsule()
-                        .fill(DesignTokens.Colors.textPrimary.opacity(0.08))
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
-                )
-            }
-            .buttonStyle(.plain)
-            .help("Cancel (Esc)")
+                .buttonStyle(.plain)
+                .onHover { isApproveHovered = $0 }
+                .help(L10n.t("按 Tab、点击或语音说「好的」立即确认", "Press Tab, click, or say \"yes\" to approve"))
 
-            // Approve [✓ ⏎]
-            Button(action: onApprove) {
-                HStack(spacing: 4) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .bold))
-                    Text("⏎")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                // Subtle divider + Cancel button (`Esc`)
+                Rectangle()
+                    .fill(Color.white.opacity(0.14))
+                    .frame(width: 1, height: 18)
+
+                Button(action: onReject) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                        Text("Esc")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    }
+                    .foregroundStyle(Color.white.opacity(isCancelHovered ? 1.0 : 0.68))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.white.opacity(isCancelHovered ? 0.14 : 0.06))
+                    )
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 11)
-                .frame(height: 30)
-                .background(
-                    Capsule()
-                        .fill(DesignTokens.Colors.stateWarn)
-                )
+                .buttonStyle(.plain)
+                .onHover { isCancelHovered = $0 }
+                .help(L10n.t("按 Esc 或语音说「取消」放弃此操作", "Press Esc or say \"cancel\" to reject"))
             }
-            .buttonStyle(.plain)
-            .help("Allow action (Return)")
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: DesignTokens.Geometry.safetyPopoverCornerRadius, style: .continuous)
+                    .fill(DesignTokens.Colors.safetyPopoverBg)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DesignTokens.Geometry.safetyPopoverCornerRadius, style: .continuous)
+                    .strokeBorder(DesignTokens.Colors.safetyPopoverBorder, lineWidth: 1)
+            )
+
+            // Downward-pointing triangle caret aimed cleanly at the hovered target button
+            DownwardCaretShape()
+                .fill(DesignTokens.Colors.safetyPopoverBg)
+                .frame(width: 14, height: 7)
+                .offset(y: -0.5)
         }
-        .padding(.horizontal, 10)
-        .frame(height: 48)
-        .background(
-            ZStack {
-                VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow, state: .active)
-                DesignTokens.Colors.bgGlassTint
-            }
-        )
-        .clipShape(Capsule())
-        .overlay(
-            Capsule()
-                .strokeBorder(DesignTokens.Colors.stateWarn.opacity(0.75), lineWidth: 1.4)
-        )
-        .shadow(color: DesignTokens.Colors.capsuleShadow, radius: 18, x: 0, y: 8)
-        .padding(8)
+        // Unified shadow around popover + caret inside generous >=24pt transparent padding so shadow NEVER clips!
+        .compositingGroup()
+        .shadow(color: Color.black.opacity(0.42), radius: 16, x: 0, y: 8)
+        .padding(.horizontal, DesignTokens.Geometry.panelShadowPaddingH)
+        .padding(.vertical, DesignTokens.Geometry.panelShadowPaddingV)
         .fixedSize()
     }
 }

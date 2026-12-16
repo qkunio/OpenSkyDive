@@ -1,656 +1,889 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="light" data-lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>OpenSkyDive: Voice and Vision Control for macOS</title>
-  <meta name="description" content="Native macOS voice and live-vision desktop control powered by Gemini 4 Live and Gemini 4 Computer Use primitives.">
+  <title>OpenSkyDive: Control Your Mac by Voice or Text</title>
+  <meta name="description" content="Open-source macOS companion powered by Gemini 4 Live. Talk or type from anywhere for live floating guides, spatial drawings, checklists, and native Mac control.">
   <meta property="og:title" content="OpenSkyDive">
-  <meta property="og:description" content="See, speak, and steer your Mac with Gemini 4 Live.">
+  <meta property="og:description" content="Use your Mac at the speed of thought with Gemini 4 Live.">
   <meta property="og:image" content="./assets/og-card.svg">
   <meta property="og:type" content="website">
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script>
     (function () {
       try {
-        var saved = localStorage.getItem('osd-theme');
-        if (saved === 'dark' || saved === 'light') {
-          document.documentElement.setAttribute('data-theme', saved);
+        var savedTheme = localStorage.getItem('osd-theme');
+        if (savedTheme === 'dark' || savedTheme === 'light') {
+          document.documentElement.setAttribute('data-theme', savedTheme);
         }
       } catch (e) {}
+
+      var lang = 'en';
+      try {
+        var params = new URLSearchParams(window.location.search);
+        var qLang = (params.get('lang') || '').toLowerCase();
+        if (qLang === 'zh' || qLang.indexOf('zh-') === 0) {
+          lang = 'zh';
+        } else if (qLang === 'en' || qLang.indexOf('en-') === 0) {
+          lang = 'en';
+        } else {
+          var savedLang = localStorage.getItem('osd-lang');
+          if (savedLang === 'zh' || savedLang === 'en') {
+            lang = savedLang;
+          } else {
+            var navLang = ((navigator.languages && navigator.languages[0]) || navigator.language || 'en').toLowerCase();
+            lang = navLang.indexOf('zh') === 0 ? 'zh' : 'en';
+          }
+        }
+      } catch (e) {}
+      document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+      document.documentElement.setAttribute('data-lang', lang);
     })();
   </script>
   <link rel="stylesheet" href="./styles.css">
 </head>
-<body>
+<body id="top">
+  <!-- Shared SVG definitions for the iconic 7-lobe Cloud-Orb -->
+  <svg class="svg-defs" width="0" height="0" aria-hidden="true" focusable="false">
+    <defs>
+      <radialGradient id="orb-grad-live" cx="38%" cy="30%" r="72%">
+        <stop offset="0%" stop-color="#B8F6FF"/>
+        <stop offset="30%" stop-color="#6FE0FF"/>
+        <stop offset="68%" stop-color="#2FA4FF"/>
+        <stop offset="100%" stop-color="#2458F6"/>
+      </radialGradient>
+      <radialGradient id="orb-grad-paused" cx="38%" cy="30%" r="72%">
+        <stop offset="0%" stop-color="#DCE7F5"/>
+        <stop offset="55%" stop-color="#94ACC9"/>
+        <stop offset="100%" stop-color="#5B7394"/>
+      </radialGradient>
+      <symbol id="cloud-orb-mark" viewBox="0 0 100 100">
+        <path class="orb-cloud-path" d="M 50.00 5.50 C 62.38 5.50 62.93 14.61 66.27 16.21 C 69.61 17.82 77.07 12.57 84.79 22.25 C 92.51 31.94 85.74 38.05 86.56 41.66 C 87.38 45.27 96.14 47.83 93.38 59.90 C 90.63 71.97 81.63 70.49 79.32 73.38 C 77.01 76.28 80.46 84.72 69.31 90.09 C 58.15 95.47 53.70 87.50 50.00 87.50 C 46.30 87.50 41.85 95.47 30.69 90.09 C 19.54 84.72 22.99 76.28 20.68 73.38 C 18.37 70.49 9.37 71.97 6.62 59.90 C 3.86 47.83 12.62 45.27 13.44 41.66 C 14.26 38.05 7.49 31.94 15.21 22.25 C 22.93 12.57 30.39 17.82 33.73 16.21 C 37.07 14.61 37.62 5.50 50.00 5.50 Z" stroke="#FFFFFF" stroke-opacity="0.82" stroke-width="2.6"/>
+        <path class="orb-pointer-path" d="M 41 36 C 41 33.4 44 31.8 46.5 33.3 L 64.2 43.8 C 66.6 45.2 66.6 48.8 64.2 50.2 L 46.5 60.7 C 44 62.2 41 60.6 41 58 Z" transform="rotate(-14 51 47) translate(0 2)" fill="#0B1F44"/>
+      </symbol>
+      <symbol id="cloud-orb-mono" viewBox="0 0 100 100">
+        <path d="M 50.00 8.50 C 61.5 8.50 62.1 17.1 65.3 18.6 C 68.5 20.1 75.5 15.1 82.8 24.2 C 90.1 33.3 83.7 39.1 84.5 42.5 C 85.3 45.9 93.5 48.3 90.9 59.6 C 88.3 70.9 79.8 69.5 77.6 72.2 C 75.5 74.9 78.7 82.9 68.2 87.9 C 57.7 93.0 53.5 85.5 50.00 85.50 C 46.5 85.50 42.3 93.0 31.8 87.9 C 21.3 82.9 24.5 74.9 22.4 72.2 C 20.2 69.5 11.7 70.9 9.1 59.6 C 6.5 48.3 14.7 45.9 15.5 42.5 C 16.3 39.1 9.9 33.3 17.2 24.2 C 24.5 15.1 31.5 20.1 34.7 18.6 C 37.9 17.1 38.5 8.50 50.00 8.50 Z" fill="none" stroke="currentColor" stroke-width="7"/>
+        <path d="M 42 37 C 42 35 44.5 33.8 46.3 34.9 L 62 44.2 C 63.8 45.3 63.8 48.1 62 49.2 L 46.3 58.5 C 44.5 59.6 42 58.4 42 56.4 Z" transform="rotate(-14 51 47) translate(0 2)" fill="currentColor"/>
+      </symbol>
+    </defs>
+  </svg>
+
   <header class="site-header" id="site-header">
     <div class="header-inner">
-      <a class="brand" href="#top" aria-label="OpenSkyDive home">
-        <img class="brand-icon" src="./assets/icon.svg" alt="" width="28" height="28">
+      <a class="brand" href="#top" aria-label="OpenSkyDive">
+        <img class="brand-icon" src="./assets/icon.svg" alt="" width="30" height="30">
         <span class="brand-name">OpenSkyDive</span>
       </a>
       <nav class="site-nav" aria-label="Primary">
-        <a class="nav-link" href="#protocol">Protocol</a>
-        <a class="nav-link" href="#primitives">Primitives</a>
-        <a class="nav-link" href="#install">Install</a>
-        <a class="icon-link" href="https://github.com/qkunio/OpenSkyDive" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository">
+        <a class="nav-link" href="#how-it-works" data-i18n="nav.how">How it works</a>
+        <a class="nav-link" href="#primitives" data-i18n="nav.studio">Studio</a>
+        <a class="nav-link" href="#install" data-i18n="nav.install">Install</a>
+        <a class="icon-link" href="https://github.com/qkunio/OpenSkyDive" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
           </svg>
         </a>
+        <button class="lang-toggle-btn" id="lang-toggle" type="button" aria-label="Switch language between Chinese and English">
+          <span class="lang-opt" data-lang-opt="zh">中</span>
+          <span class="lang-sep" aria-hidden="true">/</span>
+          <span class="lang-opt is-active" data-lang-opt="en">EN</span>
+        </button>
         <button class="icon-btn" id="theme-toggle" type="button" aria-label="Toggle light and dark theme">
+          <svg class="theme-icon theme-icon--moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
           <svg class="theme-icon theme-icon--sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="4"/>
-            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
-          </svg>
-          <svg class="theme-icon theme-icon--moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 12.79A9 9 0 1111.21 3a7 7 0 009.79 9.79z"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
           </svg>
         </button>
       </nav>
     </div>
   </header>
 
-  <main id="top">
-    <!-- SECTION 1: HERO + INTERACTIVE MACOS DESKTOP STAGE -->
-    <section class="hero-section">
-      <div class="hero-intro">
-        <h1 class="hero-title">See, speak, and steer your Mac.</h1>
-        <p class="hero-sub">Live video and voice to Gemini 4, straight to native macOS actions and spatial guides.</p>
+  <main>
+    <!-- ================================================================
+         SECTION 1: HERO & REAL INTERACTIVE OPENSKYDIVE MACOS STAGE
+         ================================================================ -->
+    <section class="hero" aria-label="Interactive OpenSkyDive preview">
+      <div class="hero-copy">
+        <h1 data-i18n="hero.h1">Use your Mac at the speed of thought.</h1>
+        <p class="hero-sub" data-i18n="hero.sub">Talk or type from anywhere. OpenSkyDive watches your screen live and guides or acts with Gemini 4.</p>
         <div class="hero-controls">
-          <a class="cta-primary" href="#install">
-            <span>Install for macOS</span>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 5v14M19 12l-7 7-7-7"/>
+          <a class="btn-primary" href="#install">
+            <span data-i18n="hero.cta">Install for macOS</span>
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 3v10M4 9l4 4 4-4"/>
             </svg>
           </a>
-          <div class="scenario-switch" id="scenario-switch" role="tablist" aria-label="Simulator scenarios">
-            <div class="scenario-thumb" id="scenario-thumb" aria-hidden="true"></div>
-            <button class="scenario-tab is-active" type="button" role="tab" aria-selected="true" data-scenario="act">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M4 4l7.07 17 2.51-7.39L21 11.07 4 4z"/>
-              </svg>
-              <span>Act</span>
-            </button>
-            <button class="scenario-tab" type="button" role="tab" aria-selected="false" data-scenario="guide">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="8"/>
-                <circle cx="12" cy="12" r="3"/>
-              </svg>
-              <span>Guide</span>
-            </button>
-            <button class="scenario-tab" type="button" role="tab" aria-selected="false" data-scenario="takeover">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M18 11V6a2 2 0 00-4 0v4M14 10V4a2 2 0 00-4 0v6M10 10V6a2 2 0 00-4 0v8a6 6 0 006 6h2a6 6 0 006-6v-3a2 2 0 00-2-2z"/>
-              </svg>
-              <span>Takeover</span>
-            </button>
-            <button class="scenario-tab" type="button" role="tab" aria-selected="false" data-scenario="confirm">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-              </svg>
-              <span>Confirm</span>
-            </button>
+          <div class="scenario-tabs" role="tablist" aria-label="Interactive demos">
+            <button class="scenario-tab is-active" id="tab-guide" type="button" role="tab" aria-selected="true" data-scenario="guide" data-i18n="tab.guide">Guide &amp; Style</button>
+            <button class="scenario-tab" id="tab-checklist" type="button" role="tab" aria-selected="false" data-scenario="checklist" data-i18n="tab.checklist">Checklist</button>
+            <button class="scenario-tab" id="tab-confirm" type="button" role="tab" aria-selected="false" data-scenario="confirm" data-i18n="tab.confirm">Tab Confirm</button>
+            <button class="scenario-tab" id="tab-voice" type="button" role="tab" aria-selected="false" data-scenario="voice" data-i18n="tab.voice">Voice &amp; Yield</button>
           </div>
         </div>
       </div>
 
-      <!-- INTERACTIVE MACOS DESKTOP STAGE -->
-      <div class="desktop-stage" id="desktop-stage" tabindex="0" aria-label="Interactive OpenSkyDive macOS desktop simulator">
-        <div class="desktop-screen" id="desktop-screen" data-state="acting">
-          <!-- 2px Screen-Border Telemetry Aura -->
-          <div class="telemetry-aura" id="telemetry-aura" aria-hidden="true"></div>
-
-          <!-- Simulated macOS Menu Bar -->
-          <div class="mac-menubar" aria-hidden="true">
+      <!-- Authentic macOS Desktop Stage -->
+      <div class="stage-shell">
+        <div class="mac-stage" id="mac-stage" data-scenario="guide" data-hud-mode="bar" data-hud-state="working" tabindex="0">
+          <!-- Real macOS Menu Bar -->
+          <div class="mac-menubar">
             <div class="mac-menubar-left">
-              <span class="mac-menu-bold">Finder</span>
-              <span>File</span>
-              <span>Edit</span>
-              <span>View</span>
+              <span class="mac-apple" aria-hidden="true"></span>
+              <span class="mac-app-name" id="stage-app-name">Photoshop</span>
+              <span class="mac-menu-item" data-i18n="menu.file">File</span>
+              <span class="mac-menu-item" data-i18n="menu.edit">Edit</span>
+              <span class="mac-menu-item" data-i18n="menu.layer">Layer</span>
+              <span class="mac-menu-item" data-i18n="menu.view">View</span>
             </div>
             <div class="mac-menubar-right">
-              <svg class="menubar-osd" width="14" height="14" viewBox="0 0 18 18" fill="none">
-                <path d="M4.2 3.8 L14.5 9.2 L9.2 9.8 L7.7 15.0 Z" fill="currentColor"/>
-                <path d="M2.2 5.8 A3.1 3.1 0 0 1 6.2 1.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+              <button class="menubar-orb-btn" id="menubar-orb-btn" type="button" aria-label="Toggle OpenSkyDive HUD">
+                <svg width="16" height="16" aria-hidden="true"><use href="#cloud-orb-mono"/></svg>
+              </button>
+              <svg class="menubar-wifi" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true">
+                <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+                <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+                <circle cx="12" cy="19.5" r="1.2" fill="currentColor" stroke="none"/>
               </svg>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                <path d="M5 12.55a11 11 0 0114.08 0M8.53 16.11a6 6 0 016.95 0M12 20h.01"/>
-              </svg>
-              <span class="mono-num">14:02</span>
+              <span class="mac-clock">10:24</span>
             </div>
           </div>
 
-          <!-- Floating OpenSkyDive Command Capsule -->
-          <div class="os-capsule" id="os-capsule" data-state="acting" role="region" aria-label="Simulated OpenSkyDive floating capsule">
-            <button class="cap-orb" id="cap-orb" type="button" title="Toggle session" aria-label="Toggle simulated session">
-              <span class="orb-eq" aria-hidden="true">
-                <i></i><i></i><i></i><i></i><i></i>
-              </span>
-              <span class="orb-arc" aria-hidden="true"></span>
-              <svg class="orb-icon orb-icon--hand" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M18 11V6a2 2 0 00-4 0v4M14 10V4a2 2 0 00-4 0v6M10 10V6a2 2 0 00-4 0v8a6 6 0 006 6h2a6 6 0 006-6v-3a2 2 0 00-2-2z"/>
-              </svg>
-              <svg class="orb-icon orb-icon--shield" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-              </svg>
-            </button>
-
-            <div class="cap-modes" role="group" aria-label="Capsule control mode">
-              <button class="cap-mode is-active" type="button" data-cap-mode="act" title="Act" aria-label="Act mode">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M4 4l7.07 17 2.51-7.39L21 11.07 4 4z"/>
-                </svg>
-              </button>
-              <button class="cap-mode" type="button" data-cap-mode="guide" title="Guide" aria-label="Guide mode">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="12" cy="12" r="8"/>
-                  <circle cx="12" cy="12" r="2.5"/>
-                </svg>
-              </button>
-              <button class="cap-mode" type="button" data-cap-mode="voice" title="Voice" aria-label="Voice mode">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 3v18M8 8v8M16 7v10M4 11v2M20 10v4"/>
-                </svg>
-              </button>
-            </div>
-
-            <span class="cap-divider" aria-hidden="true"></span>
-
-            <div class="cap-sensors" aria-hidden="true">
-              <span class="cap-sensor-mic">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="9" y="2" width="6" height="11" rx="3"/>
-                  <path d="M5 10a7 7 0 0014 0M12 17v4"/>
-                </svg>
-              </span>
-              <span class="cap-sensor-screen">
-                <span class="cap-frame-dot" id="cap-frame-dot"></span>
-              </span>
-            </div>
-
-            <button class="cap-action-btn" id="cap-action-btn" type="button" aria-label="Stop or resume session">
-              <span class="cap-stop-label"><span class="stop-sq"></span><span class="mono-num">Esc×2</span></span>
-              <span class="cap-resume-label">
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l15 8-15 8V4z"/></svg>
-                <span>Resume</span>
-              </span>
-            </button>
-          </div>
-
-          <!-- Simulated Native macOS Windows -->
-          <div class="mac-workspace">
-            <!-- Window 1: Mail Draft -->
-            <div class="mac-win mac-win--mail">
-              <div class="mac-titlebar">
-                <span class="mac-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span class="mac-wintitle">Quarterly Update</span>
-              </div>
-              <div class="mail-body">
-                <div class="mail-row">
-                  <span class="mail-k">To</span>
-                  <span class="mail-v">team@acme.dev</span>
-                </div>
-                <div class="mail-row mail-row--focus" id="sim-subject-row">
-                  <span class="mail-k">Subject</span>
-                  <span class="mail-input" id="sim-subject">Q4 Launch Notes</span><span class="typing-caret" id="sim-caret" aria-hidden="true"></span>
-                </div>
-                <div class="mail-lines" aria-hidden="true">
-                  <span class="skel skel-lg"></span>
-                  <span class="skel skel-md"></span>
-                  <span class="skel skel-sm"></span>
-                </div>
-                <div class="mail-footer">
-                  <button class="sim-send-btn" id="sim-send-btn" type="button" tabindex="-1">Send</button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Window 2: Display Settings -->
-            <div class="mac-win mac-win--settings">
-              <div class="mac-titlebar">
-                <span class="mac-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span class="mac-wintitle">Display</span>
-              </div>
-              <div class="settings-body">
-                <div class="settings-search" id="sim-search">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
-                    <circle cx="11" cy="11" r="7"/>
-                    <path d="M21 21l-4.35-4.35"/>
+          <!-- REAL OpenSkyDive Dual-Mode Top-Center Floating HUD -->
+          <div class="hud-anchor" id="hud-anchor">
+            <!-- Mode A: Expanded Command Bar -->
+            <div class="hud-bar-wrap" id="hud-bar-wrap">
+              <button class="hud-minimize-btn" id="hud-minimize-btn" type="button" aria-label="Minimize">×</button>
+              <div class="hud-bar" id="hud-bar">
+                <button class="hud-orb-switch" id="hud-orb-to-voice" type="button" aria-label="Switch to Voice Orb">
+                  <svg class="hud-mini-orb" viewBox="0 0 100 100" aria-hidden="true">
+                    <use href="#cloud-orb-mark" fill="url(#orb-grad-live)"/>
                   </svg>
-                  <span id="sim-search-text">Search</span>
+                </button>
+                <form class="hud-input-form" id="hud-input-form" autocomplete="off">
+                  <input
+                    class="hud-input"
+                    id="hud-input"
+                    type="text"
+                    placeholder="Talk or type"
+                    data-i18n-placeholder="hud.placeholder"
+                    spellcheck="false"
+                  >
+                </form>
+                <button class="hud-mic-btn" id="hud-mic-btn" type="button" aria-label="Voice input">
+                  <span class="hud-waveform" aria-hidden="true">
+                    <i></i><i></i><i></i><i></i>
+                  </span>
+                </button>
+                <button class="hud-stop-btn" id="hud-stop-btn" type="button" aria-label="Stop task">
+                  <span class="hud-stop-square" aria-hidden="true"></span>
+                </button>
+                <button class="hud-more-btn" id="hud-more-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Settings menu">•••</button>
+              </div>
+
+              <!-- Dynamic Task Status Sub-Pill Directly Underneath -->
+              <div class="hud-subpill" id="hud-subpill">
+                <span class="hud-subpill-text" id="hud-subpill-text">Showing Quick Selection</span>
+                <button class="hud-subpill-action" id="hud-subpill-resume" type="button" hidden data-i18n="hud.resume">Resume</button>
+              </div>
+
+              <!-- Authentic Overflow Quick Menu -->
+              <div class="hud-menu-popover" id="hud-menu-popover" hidden>
+                <div class="hud-menu-group">
+                  <span class="hud-menu-label" data-i18n="hud.actionSpeed">Action speed</span>
+                  <div class="hud-menu-seg" role="group">
+                    <button type="button" class="hud-seg-opt" data-action-speed="deliberate" data-i18n="speed.deliberate">Deliberate</button>
+                    <button type="button" class="hud-seg-opt is-active" data-action-speed="balanced" data-i18n="speed.balanced">Balanced</button>
+                    <button type="button" class="hud-seg-opt" data-action-speed="fast" data-i18n="speed.fast">Fast</button>
+                  </div>
                 </div>
-                <div class="toggle-row">
-                  <span>Auto brightness</span>
-                  <button class="mac-switch is-on" type="button" role="switch" aria-checked="true" aria-label="Auto brightness"></button>
+                <div class="hud-menu-group">
+                  <span class="hud-menu-label" data-i18n="hud.modelSpeed">Model speed</span>
+                  <div class="hud-menu-seg" role="group">
+                    <button type="button" class="hud-seg-opt" data-model-speed="default" data-i18n="model.default">Default</button>
+                    <button type="button" class="hud-seg-opt is-active" data-model-speed="fastest" data-i18n="model.fastest">Fastest</button>
+                  </div>
                 </div>
-                <div class="toggle-row" id="sim-truetone-row">
-                  <span>True Tone</span>
-                  <button class="mac-switch" id="sim-truetone-toggle" type="button" role="switch" aria-checked="false" aria-label="True Tone"></button>
-                </div>
-                <div class="toggle-row">
-                  <span>Night Shift</span>
-                  <button class="mac-switch" type="button" role="switch" aria-checked="false" aria-label="Night Shift"></button>
-                </div>
+                <div class="hud-menu-divider"></div>
+                <button class="hud-menu-action" id="hud-menu-switch-mode" type="button">Switch to Voice Orb (⌘D)</button>
+                <button class="hud-menu-action" id="hud-menu-clear" type="button" data-i18n="hud.clearDrawings">Clear screen drawings</button>
               </div>
             </div>
-          </div>
 
-          <!-- Click-Through Spatial Overlay Layer -->
-          <div class="spatial-overlay" id="spatial-overlay" aria-hidden="true">
-            <svg class="overlay-svg" id="sim-svg" viewBox="0 0 1000 500">
-              <defs>
-                <mask id="sim-spotlight-mask">
-                  <rect id="sim-spotlight-bg" width="1000" height="500" fill="white"/>
-                  <rect id="sim-spotlight-cutout" x="720" y="248" width="194" height="52" rx="14" fill="black"/>
-                </mask>
-              </defs>
-              <!-- Spotlight Dim-Mask (Guide mode) -->
-              <rect class="ov-spotlight" id="ov-spotlight" width="1000" height="500" fill="rgba(8,16,28,0.44)" mask="url(#sim-spotlight-mask)"/>
-              <rect class="ov-spotlight-rim" id="ov-spotlight-rim" x="720" y="248" width="194" height="52" rx="14" fill="none" stroke="#22D3EE" stroke-width="2.2"/>
-              <!-- Hand-drawn glowing Cyan Circle -->
-              <path class="ov-hand-circle" id="ov-hand-circle" d="M 862 251 C 892 248, 916 260, 914 275 C 912 292, 886 301, 858 299 C 831 297, 814 285, 817 271 C 820 256, 845 247, 878 250" fill="none" stroke="#22D3EE" stroke-width="3.2" stroke-linecap="round" pathLength="100"/>
-              <!-- Curved Guide Arrow -->
-              <path class="ov-guide-arrow" id="ov-guide-arrow" d="M 654 205 Q 748 188 814 252" fill="none" stroke="#22D3EE" stroke-width="3" stroke-linecap="round" pathLength="100"/>
-              <path class="ov-guide-arrowhead" id="ov-guide-arrowhead" d="M 800 251 L 816 254 L 811 238" fill="none" stroke="#22D3EE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-              <!-- Motion Trail -->
-              <polyline class="ov-trail" id="ov-trail" points="" fill="none" stroke="#5B73FF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-              <!-- Dynamic Click Ripples Group -->
-              <g id="ov-ripples"></g>
-              <!-- Safety Confirm Pulsing Amber Reticle -->
-              <g class="ov-confirm-reticle" id="ov-confirm-reticle" transform="translate(425 366)">
-                <circle class="reticle-outer" r="30" fill="none" stroke="#F59E0B" stroke-width="2.5"/>
-                <circle class="reticle-inner" r="19" fill="rgba(245,158,11,0.14)" stroke="#F59E0B" stroke-width="2"/>
-                <path d="M0 -37 V-26 M0 26 V37 M-37 0 H-26 M26 0 H37" stroke="#F59E0B" stroke-width="2.2" stroke-linecap="round"/>
-              </g>
-            </svg>
-
-            <!-- Ghost Cursor -->
-            <div class="ghost-cursor" id="sim-cursor">
-              <svg width="26" height="26" viewBox="0 0 28 28" fill="none">
-                <path d="M5 4 L23 13.5 L14.5 14.8 L11.8 23.5 Z" fill="#3B5BFF" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>
-              </svg>
-            </div>
-
-            <!-- Floating Keycap HUD -->
-            <div class="keycap-hud" id="sim-keycap"></div>
-
-            <!-- Minimal 2-Word Guide Pill Callout -->
-            <div class="guide-callout" id="sim-callout">
-              <span class="callout-dot"></span>
-              <span>Toggle here</span>
-            </div>
-
-            <!-- Takeover Yielded Toast (follows physical mouse) -->
-            <div class="yield-toast" id="sim-yield-toast">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M18 11V6a2 2 0 00-4 0v4M14 10V4a2 2 0 00-4 0v6M10 10V6a2 2 0 00-4 0v8a6 6 0 006 6h2a6 6 0 006-6v-3a2 2 0 00-2-2z"/>
-              </svg>
-              <span>Yielded</span>
-            </div>
-
-            <!-- Esc x2 Abort Toast -->
-            <div class="abort-toast" id="sim-abort-toast">
-              <span class="stop-sq"></span>
-              <span>Stopped</span>
-              <kbd>Esc</kbd><kbd>Esc</kbd>
-            </div>
-          </div>
-
-          <!-- Interactive Safety Confirm Panel (pointer-events active) -->
-          <div class="safety-confirm-bar" id="sim-confirm-bar" role="dialog" aria-label="Safety confirmation">
-            <div class="confirm-summary">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                <path d="M12 8v4M12 16h.01"/>
-              </svg>
-              <span>Click "Send"</span>
-            </div>
-            <div class="confirm-actions">
-              <button class="confirm-btn confirm-btn--deny" id="confirm-deny-btn" type="button">
-                <span>✕</span>
-                <kbd>Esc</kbd>
+            <!-- Mode B: Compact Voice-First Cloud-Orb + Frosted Pill -->
+            <div class="hud-orb-wrap" id="hud-orb-wrap" hidden>
+              <button class="hud-big-orb-btn" id="hud-orb-to-bar" type="button" aria-label="Expand command bar">
+                <span class="orb-aura" aria-hidden="true"></span>
+                <svg class="hud-big-orb" viewBox="0 0 100 100" aria-hidden="true">
+                  <use class="hud-big-orb-use" href="#cloud-orb-mark" fill="url(#orb-grad-live)"/>
+                </svg>
               </button>
-              <button class="confirm-btn confirm-btn--allow" id="confirm-allow-btn" type="button">
-                <span>✓</span>
-                <kbd>⏎</kbd>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Flush Bottom Telemetry Ribbon -->
-        <div class="telemetry-ribbon">
-          <div class="ribbon-sensors">
-            <canvas class="eq-canvas" id="eq-canvas" width="92" height="22" aria-label="Simulated 16 kilohertz audio waveform"></canvas>
-            <span class="ribbon-sep" aria-hidden="true"></span>
-            <span class="ribbon-video">
-              <span class="frame-pulse" id="ribbon-frame-pulse"></span>
-              <span class="mono-sm">1fps JPEG</span>
-            </span>
-          </div>
-          <div class="ribbon-call">
-            <code class="mono-sm" id="sim-wire-call">click(x: 328, y: 214, intent: "Focus subject")</code>
-          </div>
-          <div class="ribbon-hint" id="ribbon-hint">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-              <path d="M5 12h14M15 8l4 4-4 4M9 8l-4 4 4 4"/>
-            </svg>
-            <span id="ribbon-hint-text">Move mouse inside to yield</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- SECTION 2: INTERACTIVE SIGNAL-FLOW ARCHITECTURE DIAGRAM -->
-    <section class="content-section" id="protocol">
-      <div class="section-inner">
-        <h2 class="section-title">One duplex stream from screen to action</h2>
-
-        <div class="protocol-board">
-          <div class="protocol-flow" role="tablist" aria-label="Architecture pipeline nodes">
-            <button class="proto-node is-active" type="button" role="tab" aria-selected="true" data-node="capture">
-              <span class="proto-icon">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect x="2" y="3" width="20" height="14" rx="2"/>
-                  <path d="M8 21h8M12 17v4"/>
-                </svg>
-              </span>
-              <span class="proto-label">macOS Capture</span>
-              <span class="proto-meta mono-sm">16kHz PCM · 1fps JPEG</span>
-            </button>
-
-            <div class="proto-pipe" data-pipe="0" aria-hidden="true">
-              <svg viewBox="0 0 72 24" preserveAspectRatio="none">
-                <line class="pipe-track" x1="2" y1="12" x2="70" y2="12"/>
-                <line class="pipe-pulse" x1="2" y1="12" x2="70" y2="12"/>
-              </svg>
-            </div>
-
-            <button class="proto-node" type="button" role="tab" aria-selected="false" data-node="live">
-              <span class="proto-icon">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="12" r="9"/>
-                  <path d="M12 3a14 14 0 010 18M3 12h18"/>
-                </svg>
-              </span>
-              <span class="proto-label">Gemini 4 Live</span>
-              <span class="proto-meta mono-sm">Bidi WS · contextUpdate</span>
-            </button>
-
-            <div class="proto-pipe" data-pipe="1" aria-hidden="true">
-              <svg viewBox="0 0 72 24" preserveAspectRatio="none">
-                <line class="pipe-track" x1="2" y1="12" x2="70" y2="12"/>
-                <line class="pipe-pulse" x1="2" y1="12" x2="70" y2="12"/>
-              </svg>
-            </div>
-
-            <button class="proto-node" type="button" role="tab" aria-selected="false" data-node="router">
-              <span class="proto-icon">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect x="3" y="3" width="7" height="7" rx="1.5"/>
-                  <rect x="14" y="3" width="7" height="7" rx="1.5"/>
-                  <rect x="14" y="14" width="7" height="7" rx="1.5"/>
-                  <path d="M10 6.5h4M17.5 10v4M6.5 10v7.5H14"/>
-                </svg>
-              </span>
-              <span class="proto-label">CU &amp; Safety</span>
-              <span class="proto-meta mono-sm">0..999 Grid · 7 policies</span>
-            </button>
-
-            <div class="proto-pipe" data-pipe="2" aria-hidden="true">
-              <svg viewBox="0 0 72 24" preserveAspectRatio="none">
-                <line class="pipe-track" x1="2" y1="12" x2="70" y2="12"/>
-                <line class="pipe-pulse" x1="2" y1="12" x2="70" y2="12"/>
-              </svg>
-            </div>
-
-            <button class="proto-node" type="button" role="tab" aria-selected="false" data-node="native">
-              <span class="proto-icon">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M4 4l7.07 17 2.51-7.39L21 11.07 4 4z"/>
-                </svg>
-              </span>
-              <span class="proto-label">Native macOS</span>
-              <span class="proto-meta mono-sm">CGEvent · Spatial HUD</span>
-            </button>
-          </div>
-
-          <!-- Flush Live Wire Packet Inspector -->
-          <div class="packet-inspector" role="tabpanel" aria-live="polite">
-            <div class="inspector-bar">
-              <span class="inspector-title" id="inspector-title">macOS Capture</span>
-              <code class="inspector-channel mono-sm" id="inspector-channel">ScreenCaptureKit + AVAudioEngine (sharingType = .none)</code>
-            </div>
-            <pre class="inspector-code"><code id="inspector-code"></code></pre>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- SECTION 3: VISUAL GEMINI 4 PRIMITIVE PLAYGROUND -->
-    <section class="content-section" id="primitives">
-      <div class="section-inner">
-        <h2 class="section-title">Every primitive, directly testable</h2>
-
-        <div class="playground-bench">
-          <!-- Left Connected Primitive Icon Matrix -->
-          <div class="primitive-panel">
-            <div class="prim-group">
-              <div class="prim-group-label">Desktop Computer Use</div>
-              <div class="prim-grid" id="prim-grid-cu">
-                <button class="prim-tile is-active" type="button" data-prim="click">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l7 16 2.5-7L20 10.5 4 4z"/></svg>
-                  <span>click</span>
+              <div class="hud-status-pill" id="hud-status-pill">
+                <button class="hud-status-label-btn" id="hud-status-label-btn" type="button">
+                  <span id="hud-orb-status-text">Listening</span>
                 </button>
-                <button class="prim-tile" type="button" data-prim="double_click">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9" stroke-dasharray="4 3"/></svg>
-                  <span>double_click</span>
-                </button>
-                <button class="prim-tile" type="button" data-prim="right_click">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 3v7M12 10h6"/></svg>
-                  <span>right_click</span>
-                </button>
-                <button class="prim-tile" type="button" data-prim="move">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M15 8l4 4-4 4"/></svg>
-                  <span>move</span>
-                </button>
-                <button class="prim-tile" type="button" data-prim="type">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 10h2M10 10h2M14 10h4M7 14h10"/></svg>
-                  <span>type</span>
-                </button>
-                <button class="prim-tile" type="button" data-prim="hotkey">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 3a3 3 0 00-3 3v12a3 3 0 003 3 3 3 0 003-3 3 3 0 00-3-3H6a3 3 0 00-3 3 3 3 0 003 3 3 3 0 003-3V6a3 3 0 00-3-3 3 3 0 00-3 3 3 3 0 003 3h12a3 3 0 003-3 3 3 0 00-3-3z"/></svg>
-                  <span>hotkey</span>
-                </button>
-                <button class="prim-tile" type="button" data-prim="press_key">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M15 9v4H9M11 11l-2 2 2 2"/></svg>
-                  <span>press_key</span>
-                </button>
-                <button class="prim-tile" type="button" data-prim="scroll">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>
-                  <span>scroll</span>
-                </button>
-                <button class="prim-tile" type="button" data-prim="drag_and_drop">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><path d="M8 8l9 9M17 12v5h-5"/></svg>
-                  <span>drag_and_drop</span>
-                </button>
-                <button class="prim-tile" type="button" data-prim="wait">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-                  <span>wait</span>
-                </button>
-              </div>
-              <p class="prim-footnote">Plus atomic tools: <code>triple_click</code>, <code>middle_click</code>, <code>mouse_down</code>, <code>mouse_up</code>, <code>key_down</code>, <code>key_up</code></p>
-            </div>
-
-            <div class="prim-group prim-group--guide">
-              <div class="prim-group-label">Spatial Guide and HITL</div>
-              <div class="prim-grid" id="prim-grid-guide">
-                <button class="prim-tile prim-tile--cyan" type="button" data-prim="annotate_screen">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>
-                  <span>annotate_screen</span>
-                </button>
-                <button class="prim-tile prim-tile--cyan" type="button" data-prim="clear_annotations">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>
-                  <span>clear_annotations</span>
-                </button>
-                <button class="prim-tile prim-tile--amber" type="button" data-prim="request_confirmation">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                  <span>request_confirmation</span>
-                </button>
-                <button class="prim-tile prim-tile--amber" type="button" data-prim="yield_to_user">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 00-4 0v4M14 10V4a2 2 0 00-4 0v6M10 10V6a2 2 0 00-4 0v8a6 6 0 006 6h2a6 6 0 006-6v-3a2 2 0 00-2-2z"/></svg>
-                  <span>yield_to_user</span>
+                <button class="hud-pill-resume-btn" id="hud-pill-resume-btn" type="button" hidden data-i18n="hud.resume">Resume</button>
+                <button class="hud-pill-stop-btn" id="hud-pill-stop-btn" type="button" aria-label="Stop task">
+                  <span class="hud-pill-stop-sq" aria-hidden="true"></span>
                 </button>
               </div>
             </div>
           </div>
 
-          <!-- Right Interactive 0..999 Coordinate Mini-Screen -->
-          <div class="mini-screen-panel">
-            <div class="grid-shell">
-              <div class="ruler-x" aria-hidden="true">
-                <span>0</span><span>250</span><span>500</span><span>750</span><span>999</span>
-              </div>
-              <div class="grid-body">
-                <div class="ruler-y" aria-hidden="true">
-                  <span>0</span><span>250</span><span>500</span><span>750</span><span>999</span>
+          <!-- Minimized Restore Pill -->
+          <button class="hud-restored-hint" id="hud-restore-btn" type="button" hidden data-i18n="hud.minimizedHint">
+            OpenSkyDive minimized · Click or press ⌃Space to open
+          </button>
+
+          <!-- ============================================================
+               STAGE DESKTOP CANVAS: 4 AUTHENTIC SKYDIVE SCENARIOS
+               ============================================================ -->
+          <div class="stage-desktop" id="stage-desktop">
+
+            <!-- SCENARIO 1: GUIDE & STYLE (Photoshop) -->
+            <div class="scene scene-guide is-active" id="scene-guide">
+              <div class="ps-window">
+                <div class="mac-titlebar mac-titlebar--dark">
+                  <span class="traffic-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span class="mac-win-title">branch_portrait.psd · 100%</span>
+                  <span class="ps-style-bar">
+                    <button type="button" class="style-pill is-active" data-card-style="white" data-i18n="style.white">White</button>
+                    <button type="button" class="style-pill" data-card-style="green" data-i18n="style.green">Green</button>
+                    <button type="button" class="style-pill" data-card-style="red" data-i18n="style.red">Red</button>
+                    <button type="button" class="style-pill" data-card-style="bigger" data-i18n="style.bigger">Bigger</button>
+                  </span>
                 </div>
-                <div class="pg-canvas" id="pg-canvas" role="button" tabindex="0" aria-label="Interactive 0 to 999 coordinate canvas. Click anywhere to execute the selected primitive.">
-                  <!-- Faint architectural grid & stylized mini app outline -->
-                  <div class="pg-app-wireframe" aria-hidden="true">
-                    <div class="pg-wire-bar"><i></i><i></i><i></i></div>
-                    <div class="pg-wire-content">
-                      <div class="pg-wire-sidebar"><span></span><span></span><span></span></div>
-                      <div class="pg-wire-main">
-                        <div class="pg-wire-field"></div>
-                        <div class="pg-wire-cards"><span></span><span></span></div>
-                      </div>
+                <div class="ps-workspace">
+                  <div class="ps-toolbar">
+                    <span class="ps-tool">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M3 2l9.5 6.3-4.3.7-2.2 4.2z"/></svg>
+                    </span>
+                    <span class="ps-tool">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.5 2"><rect x="2.5" y="2.5" width="11" height="11" rx="1"/></svg>
+                    </span>
+                    <span class="ps-tool is-highlighted" id="ps-quick-select">
+                      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 13l6.5-6.5M10.5 3.5l1-1M13 6l1-1M8 2.5v1.3M13.5 8h-1.3"/><circle cx="10.2" cy="5.8" r="1.4" fill="currentColor" stroke="none"/></svg>
+                    </span>
+                    <span class="ps-tool">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4.5 2v9.5H14M2 4.5h9.5V14"/></svg>
+                    </span>
+                    <span class="ps-tool">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12.5 2.5l1 1-6 6-1.8.4.4-1.8 6.4-5.6zM4.5 11.5c-.8.3-1.4 1-1.5 2 1.2.1 2.2-.3 2.7-1.1"/></svg>
+                    </span>
+                    <span class="ps-tool">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 2.5l4.2 5.2-2.2 5.8H6L3.8 7.7z"/></svg>
+                    </span>
+                  </div>
+                  <div class="ps-canvas-area">
+                    <svg class="ps-art" viewBox="0 0 560 280" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                      <defs>
+                        <linearGradient id="ps-sky" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stop-color="#1E3A5F"/>
+                          <stop offset="55%" stop-color="#4A7CA5"/>
+                          <stop offset="100%" stop-color="#A8CBE3"/>
+                        </linearGradient>
+                        <radialGradient id="ps-sun" cx="76%" cy="28%" r="36%">
+                          <stop offset="0%" stop-color="#FFF7E0" stop-opacity="0.72"/>
+                          <stop offset="100%" stop-color="#FFF7E0" stop-opacity="0"/>
+                        </radialGradient>
+                      </defs>
+                      <rect width="560" height="280" fill="url(#ps-sky)"/>
+                      <rect width="560" height="280" fill="url(#ps-sun)"/>
+                      <path d="M0 245 Q130 198 270 226 T560 212 L560 280 L0 280 Z" fill="#1C3147" opacity="0.65"/>
+                      <g class="ps-branch-group">
+                        <path d="M-10 215 C90 192 178 168 272 132 C338 106 392 94 452 72" fill="none" stroke="#2D1E16" stroke-width="10" stroke-linecap="round"/>
+                        <path d="M160 174 C188 136 218 112 246 92" fill="none" stroke="#3B271D" stroke-width="6" stroke-linecap="round"/>
+                        <path d="M268 134 C308 148 345 162 392 156" fill="none" stroke="#3B271D" stroke-width="5.5" stroke-linecap="round"/>
+                        <path d="M332 108 C355 82 384 62 414 48" fill="none" stroke="#3B271D" stroke-width="4.5" stroke-linecap="round"/>
+                        <circle cx="246" cy="90" r="14" fill="#FFF2F6" opacity="0.95"/>
+                        <circle cx="262" cy="84" r="10" fill="#FFD9E5" opacity="0.92"/>
+                        <circle cx="322" cy="112" r="15" fill="#FFF4F7" opacity="0.95"/>
+                        <circle cx="395" cy="154" r="13" fill="#FFE2EB" opacity="0.94"/>
+                        <circle cx="448" cy="70" r="16" fill="#FFFFFF" opacity="0.96"/>
+                        <circle cx="416" cy="48" r="12" fill="#FFDCE8" opacity="0.92"/>
+                        <circle cx="195" cy="144" r="11" fill="#FFF0F5" opacity="0.9"/>
+                        <path class="ps-mask-ants" d="M140 184 C204 134 316 86 462 60 C474 88 424 176 376 174 C312 172 222 198 140 184 Z" fill="none" stroke="#FFFFFF" stroke-opacity="0.72" stroke-width="1.6" stroke-dasharray="5 4"/>
+                      </g>
+                    </svg>
+                  </div>
+                  <div class="ps-layers-panel" aria-hidden="true">
+                    <div class="ps-layers-head" data-i18n="ps.layers">Layers</div>
+                    <div class="ps-layer-row is-selected">
+                      <span class="ps-layer-thumb"></span>
+                      <span data-i18n="ps.layerMask">Branch Mask</span>
+                    </div>
+                    <div class="ps-layer-row">
+                      <span class="ps-layer-thumb ps-layer-thumb--bg"></span>
+                      <span data-i18n="ps.layerBg">Background</span>
                     </div>
                   </div>
-                  <!-- Hover crosshair -->
-                  <div class="pg-cross-x" id="pg-cross-x" aria-hidden="true"></div>
-                  <div class="pg-cross-y" id="pg-cross-y" aria-hidden="true"></div>
-                  <div class="pg-coord-readout mono-sm" id="pg-coord-readout">x: 620, y: 410</div>
+                </div>
+              </div>
 
-                  <!-- Live Animation SVG Layer -->
-                  <svg class="pg-svg" id="pg-svg" viewBox="0 0 540 320" aria-hidden="true"></svg>
-                  <div class="pg-hud" id="pg-hud" aria-hidden="true"></div>
-                  <div class="pg-cursor" id="pg-cursor" aria-hidden="true">
-                    <svg width="24" height="24" viewBox="0 0 28 28" fill="none">
-                      <path d="M5 4 L23 13.5 L14.5 14.8 L11.8 23.5 Z" fill="#3B5BFF" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>
+              <!-- Hand-Drawn Pointer Arrow -->
+              <svg class="skydive-arrow-svg" id="guide-arrow-svg" viewBox="0 0 1000 460" aria-hidden="true">
+                <path id="guide-arrow-shaft" class="guide-arrow-path" d="M 332 252 C 242 252 172 246 112 241" fill="none" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round"/>
+                <path id="guide-arrow-head" class="guide-arrow-path" d="M 131 228 L 108 241 L 128 256" fill="none" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+
+              <!-- Floating Guide Card -->
+              <div class="skydive-card guide-card" id="guide-card" data-style="white">
+                <button class="skydive-card-close" id="guide-card-close" type="button" aria-label="Dismiss card">×</button>
+                <div class="resize-marquee" id="guide-resize-marquee" aria-hidden="true">
+                  <i></i><i></i><i></i><i></i>
+                </div>
+                <p class="skydive-card-text" id="guide-card-text">
+                  <span id="guide-card-typed">1. Quick Selection (W) is highlighted. Drag across the branch to mask it.</span><span class="stream-dot" id="guide-stream-dot" aria-hidden="true"></span>
+                </p>
+              </div>
+
+              <button class="scene-restore-chip" id="guide-restore-btn" type="button" hidden data-i18n="guide.restore">Show guide card again</button>
+            </div>
+
+            <!-- SCENARIO 2: CHECKLIST (Illustrator Swiss Railway Clock) -->
+            <div class="scene scene-checklist" id="scene-checklist" hidden>
+              <div class="ai-window">
+                <div class="mac-titlebar mac-titlebar--light">
+                  <span class="traffic-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span class="mac-win-title" data-i18n="ai.title">swiss_railway_clock.ai · Vector Artboard</span>
+                  <button class="mini-replay-btn" id="checklist-replay-btn" type="button" data-i18n="common.replay">Replay</button>
+                </div>
+                <div class="ai-workspace">
+                  <div class="ai-artboard">
+                    <svg class="clock-svg" id="clock-svg" viewBox="0 0 260 260" aria-hidden="true">
+                      <circle class="clock-sketch-ring" cx="130" cy="130" r="98" fill="none" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="5 5"/>
+                      <g class="clock-step clock-step-1" id="clock-step-1">
+                        <circle cx="130" cy="130" r="92" fill="#FFFFFF" stroke="#0F172A" stroke-width="6"/>
+                        <g stroke="#0F172A" stroke-linecap="butt">
+                          <line x1="130" y1="48" x2="130" y2="66" stroke-width="6"/>
+                          <line x1="130" y1="194" x2="130" y2="212" stroke-width="6"/>
+                          <line x1="48" y1="130" x2="66" y2="130" stroke-width="6"/>
+                          <line x1="194" y1="130" x2="212" y2="130" stroke-width="6"/>
+                          <line x1="171" y1="59" x2="163" y2="73" stroke-width="4.5"/>
+                          <line x1="201" y1="89" x2="187" y2="97" stroke-width="4.5"/>
+                          <line x1="201" y1="171" x2="187" y2="163" stroke-width="4.5"/>
+                          <line x1="171" y1="201" x2="163" y2="187" stroke-width="4.5"/>
+                          <line x1="89" y1="201" x2="97" y2="187" stroke-width="4.5"/>
+                          <line x1="59" y1="171" x2="73" y2="163" stroke-width="4.5"/>
+                          <line x1="59" y1="89" x2="73" y2="97" stroke-width="4.5"/>
+                          <line x1="89" y1="59" x2="97" y2="73" stroke-width="4.5"/>
+                        </g>
+                      </g>
+                      <g class="clock-step clock-step-2" id="clock-step-2">
+                        <line x1="130" y1="142" x2="92" y2="96" stroke="#0F172A" stroke-width="9" stroke-linecap="butt"/>
+                        <line x1="130" y1="145" x2="178" y2="78" stroke="#0F172A" stroke-width="6.5" stroke-linecap="butt"/>
+                      </g>
+                      <g class="clock-step clock-step-3" id="clock-step-3">
+                        <line x1="130" y1="154" x2="130" y2="68" stroke="#E11D48" stroke-width="3.2" stroke-linecap="round"/>
+                        <circle cx="130" cy="70" r="8.5" fill="#E11D48"/>
+                        <circle cx="130" cy="130" r="4.5" fill="#E11D48"/>
+                      </g>
                     </svg>
                   </div>
                 </div>
               </div>
+
+              <!-- Floating 3-Step Checklist Card -->
+              <div class="skydive-card checklist-card" id="checklist-card">
+                <button class="skydive-card-close" id="checklist-card-close" type="button" aria-label="Dismiss checklist">×</button>
+                <div class="checklist-title" data-i18n="chk.title">Swiss Railway Clock</div>
+                <ul class="checklist-items" id="checklist-items">
+                  <li class="checklist-item" data-step="0">
+                    <button type="button" class="checklist-row-btn">
+                      <span class="check-box" aria-hidden="true">
+                        <svg class="green-check" viewBox="0 0 20 20" fill="none">
+                          <path d="M4 10.5L8.2 14.8L16.5 5.5" stroke="#16A34A" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                      </span>
+                      <span data-i18n="chk.step1">Draw outer dial &amp; 12 hour markers</span>
+                    </button>
+                  </li>
+                  <li class="checklist-item" data-step="1">
+                    <button type="button" class="checklist-row-btn">
+                      <span class="check-box" aria-hidden="true">
+                        <svg class="green-check" viewBox="0 0 20 20" fill="none">
+                          <path d="M4 10.5L8.2 14.8L16.5 5.5" stroke="#16A34A" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                      </span>
+                      <span data-i18n="chk.step2">Add bold hour &amp; minute hands</span>
+                    </button>
+                  </li>
+                  <li class="checklist-item" data-step="2">
+                    <button type="button" class="checklist-row-btn">
+                      <span class="check-box" aria-hidden="true">
+                        <svg class="green-check" viewBox="0 0 20 20" fill="none">
+                          <path d="M4 10.5L8.2 14.8L16.5 5.5" stroke="#16A34A" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                      </span>
+                      <span data-i18n="chk.step3">Place red lollipop second hand</span>
+                    </button>
+                  </li>
+                </ul>
+              </div>
+              <button class="scene-restore-chip" id="checklist-restore-btn" type="button" hidden data-i18n="chk.restore">Show checklist again</button>
             </div>
 
-            <div class="pg-json-bar">
-              <div class="pg-shape-picker" id="pg-shape-picker" role="group" aria-label="Annotation shape" hidden>
-                <button class="shape-opt is-active" type="button" data-shape="circle">circle</button>
-                <button class="shape-opt" type="button" data-shape="arrow">arrow</button>
-                <button class="shape-opt" type="button" data-shape="box">box</button>
-                <button class="shape-opt" type="button" data-shape="spotlight">spotlight</button>
+            <!-- SCENARIO 3: TAB CONFIRM (Apple Mail) -->
+            <div class="scene scene-confirm" id="scene-confirm" hidden>
+              <div class="mail-window">
+                <div class="mac-titlebar mac-titlebar--light">
+                  <span class="traffic-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span class="mac-win-title" data-i18n="mail.winTitle">New Message · Mail</span>
+                  <button class="mini-replay-btn" id="confirm-replay-btn" type="button" data-i18n="common.reset">Reset</button>
+                </div>
+                <div class="mail-fields">
+                  <div class="mail-row">
+                    <span class="mail-field-label" data-i18n="mail.to">To:</span>
+                    <span class="mail-field-val">design-team@acme.dev</span>
+                  </div>
+                  <div class="mail-row">
+                    <span class="mail-field-label" data-i18n="mail.subject">Subject:</span>
+                    <span class="mail-field-val" data-i18n="mail.subjectVal">Q4 Launch Notes</span>
+                  </div>
+                </div>
+                <div class="mail-body">
+                  <p data-i18n="mail.body">Hi team, the final icons and release checklist are ready in the shared folder. Let me know if anything looks off before we publish at 4 PM.</p>
+                  <div class="mail-footer">
+                    <span class="mail-status-note" id="mail-status-note">Press Tab, click the popover, or press Esc to cancel.</span>
+                    <div class="mail-send-wrap">
+                      <div class="tab-popover" id="tab-popover" role="dialog" aria-label="Confirm sending email">
+                        <button class="tab-popover-approve" id="tab-popover-approve" type="button">
+                          <span class="tab-check-badge" aria-hidden="true">
+                            <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+                              <path d="M2.5 6.2L4.9 8.6L9.6 3.5" stroke="#1A1B1E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                          </span>
+                          <span data-i18n="mail.tabPrompt">Tab to send email now</span>
+                        </button>
+                        <button class="tab-popover-cancel" id="tab-popover-cancel" type="button">Esc</button>
+                        <span class="tab-popover-caret" aria-hidden="true"></span>
+                      </div>
+                      <button class="mail-send-btn" id="mail-send-btn" type="button" data-i18n="mail.send">Send</button>
+                    </div>
+                  </div>
+                </div>
               </div>
-              <pre class="pg-json"><code id="pg-json"></code></pre>
             </div>
+
+            <!-- SCENARIO 4: VOICE & YIELD -->
+            <div class="scene scene-voice" id="scene-voice" hidden>
+              <div class="inbox-window">
+                <div class="mac-titlebar mac-titlebar--light">
+                  <span class="traffic-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span class="mac-win-title" data-i18n="inbox.title">Inbox · 2 Unread</span>
+                </div>
+                <div class="inbox-list">
+                  <div class="inbox-row is-unread">
+                    <span class="inbox-dot" aria-hidden="true"></span>
+                    <div class="inbox-meta">
+                      <div class="inbox-sender"><strong data-i18n="inbox.s1">Maya Lin</strong> <span>10:12</span></div>
+                      <div class="inbox-subj" data-i18n="inbox.m1">Design review moved to 3:30 PM</div>
+                    </div>
+                  </div>
+                  <div class="inbox-row is-unread">
+                    <span class="inbox-dot" aria-hidden="true"></span>
+                    <div class="inbox-meta">
+                      <div class="inbox-sender"><strong data-i18n="inbox.s2">ANA Airlines</strong> <span>09:45</span></div>
+                      <div class="inbox-subj" data-i18n="inbox.m2">Check-in open for SFO → NRT</div>
+                    </div>
+                  </div>
+                  <div class="inbox-row">
+                    <span class="inbox-dot inbox-dot--read" aria-hidden="true"></span>
+                    <div class="inbox-meta">
+                      <div class="inbox-sender"><strong data-i18n="inbox.s3">Build Bot</strong> <span data-i18n="inbox.t3">Yesterday</span></div>
+                      <div class="inbox-subj" data-i18n="inbox.m3">OpenSkyDive release signed</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="stacked-cards" id="voice-stacked-cards">
+                <div class="skydive-card stream-card" id="voice-card-1">
+                  <button class="skydive-card-close" type="button" aria-label="Dismiss card">×</button>
+                  <p class="skydive-card-text">
+                    <span id="voice-card-1-text"></span><span class="stream-dot" id="voice-dot-1" aria-hidden="true"></span>
+                  </p>
+                </div>
+                <div class="skydive-card stream-card" id="voice-card-2">
+                  <button class="skydive-card-close" type="button" aria-label="Dismiss card">×</button>
+                  <p class="skydive-card-text">
+                    <span id="voice-card-2-text"></span><span class="stream-dot" id="voice-dot-2" aria-hidden="true"></span>
+                  </p>
+                </div>
+                <p class="yield-hint" id="yield-hint" data-i18n="voice.yieldHint">Move your mouse inside the desktop to pause and take over.</p>
+              </div>
+            </div>
+
+            <!-- Clean Native macOS Cursor -->
+            <svg class="native-cursor" id="stage-cursor" width="20" height="24" viewBox="0 0 20 24" fill="none" aria-hidden="true">
+              <path d="M2 1.8L2 18.6L6.4 14.3L9.7 21.5L12.5 20.2L9.2 13L15.3 13L2 1.8Z" fill="#0B1220" stroke="#FFFFFF" stroke-width="1.6" stroke-linejoin="round"/>
+            </svg>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- SECTION 4: ZERO-PROSE CONTROLS & 1-COMMAND INSTALL STRIP -->
-    <section class="content-section content-section--install" id="install">
-      <div class="section-inner">
-        <h2 class="section-title">Native macOS controls, ready in one command</h2>
+    <!-- ================================================================
+         SECTION 2: VISUAL FILMSTRIP COMPARISON & LIVE PROTOCOL INSPECTOR
+         ================================================================ -->
+    <section class="section" id="how-it-works">
+      <div class="section-head">
+        <h2 data-i18n="s2.h2">Continuous live video, not turn-by-turn screenshots</h2>
+        <p class="section-sub" data-i18n="s2.sub">Traditional computer use pauses between static captures. OpenSkyDive streams your screen and voice live to Gemini 4 for instant guides and actions.</p>
+      </div>
 
-        <!-- 3 Sculpted Hardware Affordances -->
-        <div class="controls-strip">
-          <div class="control-item">
-            <div class="keycap-pair" aria-hidden="true">
-              <kbd class="hw-key">⌃</kbd>
-              <kbd class="hw-key hw-key--wide">Space</kbd>
-            </div>
-            <span class="control-label">Summon capsule</span>
+      <div class="filmstrip-panel">
+        <div class="filmstrip-row filmstrip-row--legacy">
+          <div class="filmstrip-meta">
+            <h3 class="filmstrip-title" data-i18n="s2.legacyTitle">Previous computer use</h3>
+            <p class="filmstrip-note" data-i18n="s2.legacyNote">Stepped screenshots · ~4.5s per turn</p>
           </div>
-
-          <div class="control-item">
-            <div class="mouse-nudge" aria-hidden="true">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M5 12h14M15 8l4 4-4 4M9 8l-4 4 4 4"/>
-              </svg>
-              <svg class="mouse-hand" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M18 11V6a2 2 0 00-4 0v4M14 10V4a2 2 0 00-4 0v6M10 10V6a2 2 0 00-4 0v8a6 6 0 006 6h2a6 6 0 006-6v-3a2 2 0 00-2-2z"/>
-              </svg>
+          <div class="legacy-track">
+            <div class="legacy-step">
+              <div class="mini-frame mini-frame--static"></div>
+              <span data-i18n="s2.stepShot">Screenshot</span>
             </div>
-            <span class="control-label">Move mouse to yield</span>
-          </div>
-
-          <div class="control-item">
-            <div class="keycap-pair" aria-hidden="true">
-              <kbd class="hw-key hw-key--abort">Esc</kbd>
-              <kbd class="hw-key hw-key--abort">×2</kbd>
+            <span class="legacy-gap" aria-hidden="true"></span>
+            <div class="legacy-step">
+              <div class="legacy-wait-pill" data-i18n="s2.wait">Wait</div>
+              <span data-i18n="s2.think">Think</span>
             </div>
-            <span class="control-label">Instant stop</span>
+            <span class="legacy-gap" aria-hidden="true"></span>
+            <div class="legacy-step">
+              <div class="legacy-action-pill" data-i18n="s2.oneClick">1 Click</div>
+              <span data-i18n="s2.act">Act</span>
+            </div>
+            <span class="legacy-gap" aria-hidden="true"></span>
+            <div class="legacy-step">
+              <div class="mini-frame mini-frame--static"></div>
+              <span data-i18n="s2.stepShot">Screenshot</span>
+            </div>
+            <span class="legacy-gap" aria-hidden="true"></span>
+            <div class="legacy-step">
+              <div class="legacy-wait-pill" data-i18n="s2.wait">Wait</div>
+              <span data-i18n="s2.think">Think</span>
+            </div>
           </div>
         </div>
 
-        <!-- 1-Click Copy Install Bar -->
-        <div class="install-bar">
-          <div class="install-top">
-            <div class="install-mode-switch" role="tablist" aria-label="Install mode">
-              <button class="install-tab is-active" type="button" role="tab" aria-selected="true" data-cmd="run">Clone and run</button>
-              <button class="install-tab" type="button" role="tab" aria-selected="false" data-cmd="build">Build .app only</button>
-            </div>
-            <button class="copy-btn" id="copy-cmd-btn" type="button" aria-label="Copy install command">
-              <svg class="copy-icon-default" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="9" y="9" width="13" height="13" rx="2"/>
-                <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
-              </svg>
-              <svg class="copy-icon-done" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M20 6L9 17l-5-5"/>
-              </svg>
-              <span id="copy-cmd-label">Copy</span>
-            </button>
+        <div class="filmstrip-divider"></div>
+
+        <div class="filmstrip-row filmstrip-row--live">
+          <div class="filmstrip-meta">
+            <h3 class="filmstrip-title">OpenSkyDive</h3>
+            <p class="filmstrip-note" data-i18n="s2.liveNote">Continuous video &amp; audio · Interruptible</p>
           </div>
-          <div class="install-code-wrap">
-            <code class="install-cmd" id="install-cmd">git clone https://github.com/qkunio/OpenSkyDive.git &amp;&amp; cd OpenSkyDive &amp;&amp; GEMINI_API_KEY="your_key" ./scripts/build-app.sh --run</code>
+          <div class="live-pipeline">
+            <div class="live-streams">
+              <div class="live-track-box">
+                <span class="stream-caption" data-i18n="s2.liveVideo">Live Video</span>
+                <div class="video-reel" aria-hidden="true">
+                  <div class="video-reel-strip">
+                    <span class="reel-frame"></span>
+                    <span class="reel-frame"></span>
+                    <span class="reel-frame"></span>
+                    <span class="reel-frame"></span>
+                    <span class="reel-frame"></span>
+                    <span class="reel-frame"></span>
+                    <span class="reel-frame"></span>
+                    <span class="reel-frame"></span>
+                    <span class="reel-frame"></span>
+                    <span class="reel-frame"></span>
+                  </div>
+                </div>
+              </div>
+              <div class="live-track-box">
+                <span class="stream-caption" data-i18n="s2.liveAudio">Live Audio</span>
+                <div class="audio-ribbon" aria-hidden="true">
+                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                </div>
+              </div>
+            </div>
+
+            <div class="pipeline-arrow" aria-hidden="true">
+              <svg width="26" height="16" viewBox="0 0 26 16" fill="none">
+                <path d="M1 8h22M17 2l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
+
+            <div class="gemini-core-node">
+              <svg class="gemini-core-orb" width="38" height="38" viewBox="0 0 100 100" aria-hidden="true">
+                <use href="#cloud-orb-mark" fill="url(#orb-grad-live)"/>
+              </svg>
+              <div>
+                <div class="gemini-core-name">Gemini 4 Live</div>
+                <div class="gemini-core-sub" data-i18n="s2.bidiSub">Bidi stream</div>
+              </div>
+            </div>
+
+            <div class="pipeline-arrow" aria-hidden="true">
+              <svg width="26" height="16" viewBox="0 0 26 16" fill="none">
+                <path d="M1 8h22M17 2l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
+
+            <div class="live-outputs">
+              <div class="output-chip output-chip--action" data-i18n="s2.outAction">Actions &amp; Cursor</div>
+              <div class="output-chip output-chip--card" data-i18n="s2.outCard">Floating Cards &amp; Arrows</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="protocol-bar">
+        <div class="protocol-tabs" role="tablist">
+          <button class="protocol-tab" type="button" role="tab" aria-selected="false" data-stage="capture" data-i18n="proto.capture">Live Capture</button>
+          <button class="protocol-tab" type="button" role="tab" aria-selected="false" data-stage="setup" data-i18n="proto.setup">Gemini 4 Live Setup</button>
+          <button class="protocol-tab" type="button" role="tab" aria-selected="false" data-stage="router" data-i18n="proto.router">Tool &amp; Safety Router</button>
+          <button class="protocol-tab" type="button" role="tab" aria-selected="false" data-stage="output" data-i18n="proto.output">Native macOS Output</button>
+        </div>
+        <span class="protocol-toggle-hint" id="protocol-toggle-hint" data-i18n="proto.hint">Click any stage to inspect the wire JSON</span>
+      </div>
+
+      <div class="protocol-drawer" id="protocol-drawer" hidden>
+        <div class="protocol-drawer-head">
+          <span class="protocol-drawer-title" id="protocol-drawer-title">Live Capture</span>
+          <span class="protocol-drawer-meta" id="protocol-drawer-meta">ScreenCaptureKit PID Filter + 16kHz VoiceProcessingIO</span>
+          <button class="protocol-close-btn" id="protocol-close-btn" type="button" data-i18n="common.close">Close</button>
+        </div>
+        <pre class="protocol-code" id="protocol-code"><code></code></pre>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         SECTION 3: INTERACTIVE SKYDIVE OVERLAYS & GEMINI 4 PRIMITIVES STUDIO
+         ================================================================ -->
+    <section class="section" id="primitives">
+      <div class="section-head">
+        <h2 data-i18n="s3.h2">Every overlay and desktop action, testable live</h2>
+        <p class="section-sub" data-i18n="s3.sub">Pick a tool below or click anywhere on the normalized 0..999 screen grid to see how OpenSkyDive renders guides and executes macOS actions.</p>
+      </div>
+
+      <div class="studio-layout">
+        <div class="studio-sidebar">
+          <div class="tool-group">
+            <h3 class="tool-group-title" data-i18n="s3.groupOverlays">Skydive Visual Overlays</h3>
+            <div class="tool-grid" id="overlay-tool-grid" role="listbox">
+              <button type="button" class="tool-tile is-active" data-tool="overlay_text_card">overlay_text_card</button>
+              <button type="button" class="tool-tile" data-tool="overlay_arrow">overlay_arrow</button>
+              <button type="button" class="tool-tile" data-tool="overlay_circle_highlight">overlay_circle_highlight</button>
+              <button type="button" class="tool-tile" data-tool="overlay_checklist">overlay_checklist</button>
+              <button type="button" class="tool-tile" data-tool="overlay_sketch">overlay_sketch</button>
+              <button type="button" class="tool-tile" data-tool="overlay_badge_label">overlay_badge_label</button>
+              <button type="button" class="tool-tile" data-tool="open_camera_preview">open_camera_preview</button>
+              <button type="button" class="tool-tile" data-tool="request_confirmation">request_confirmation</button>
+            </div>
+          </div>
+
+          <div class="tool-group">
+            <h3 class="tool-group-title" data-i18n="s3.groupDesktop">Gemini 4 ENVIRONMENT_DESKTOP</h3>
+            <div class="tool-grid" id="desktop-tool-grid" role="listbox">
+              <button type="button" class="tool-tile" data-tool="click">click</button>
+              <button type="button" class="tool-tile" data-tool="double_click">double_click</button>
+              <button type="button" class="tool-tile" data-tool="right_click">right_click</button>
+              <button type="button" class="tool-tile" data-tool="move">move</button>
+              <button type="button" class="tool-tile" data-tool="type">type</button>
+              <button type="button" class="tool-tile" data-tool="hotkey">hotkey</button>
+              <button type="button" class="tool-tile" data-tool="press_key">press_key</button>
+              <button type="button" class="tool-tile" data-tool="scroll">scroll</button>
+              <button type="button" class="tool-tile" data-tool="drag_and_drop">drag_and_drop</button>
+              <button type="button" class="tool-tile" data-tool="wait">wait</button>
+            </div>
+            <p class="tool-footnote"><span data-i18n="s3.atomicPrefix">Also includes atomic primitives:</span> <code>triple_click</code>, <code>middle_click</code>, <code>mouse_down</code>, <code>mouse_up</code>, <code>key_down</code>, <code>key_up</code>, <code>overlay_check_item</code>, <code>overlay_clear</code>, <code>close_camera_preview</code>, <code>yield_to_user</code>.</p>
           </div>
         </div>
 
-        <!-- Interactive 4-Tile First-Launch Gate Preview -->
-        <div class="gate-preview" role="group" aria-label="First-launch setup permissions preview">
-          <button class="gate-tile is-ready" type="button" data-gate="screen" aria-pressed="true">
-            <span class="gate-dot" aria-hidden="true"></span>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>
+        <div class="studio-stage-col">
+          <div class="studio-canvas-shell">
+            <div class="axis-x" aria-hidden="true">
+              <span>0</span><span>250</span><span>500</span><span>750</span><span>999</span>
+            </div>
+            <div class="studio-canvas-row">
+              <div class="axis-y" aria-hidden="true">
+                <span>0</span><span>250</span><span>500</span><span>750</span><span>999</span>
+              </div>
+              <div class="studio-canvas" id="studio-canvas" tabindex="0">
+                <div class="mini-mac-window" aria-hidden="true">
+                  <div class="mini-mac-bar">
+                    <span class="mini-dots"><i></i><i></i><i></i></span>
+                    <span class="mini-win-label" data-i18n="studio.winTitle">Notes · Project Brief</span>
+                  </div>
+                  <div class="mini-mac-body">
+                    <div class="mini-sidebar">
+                      <span class="mini-nav-item is-current"></span>
+                      <span class="mini-nav-item"></span>
+                      <span class="mini-nav-item"></span>
+                    </div>
+                    <div class="mini-content">
+                      <div class="mini-line mini-line--title"></div>
+                      <div class="mini-line"></div>
+                      <div class="mini-line mini-line--short"></div>
+                      <div class="mini-btn-row">
+                        <span class="mini-action-btn" data-i18n="studio.publishBtn">Publish</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <svg class="studio-svg-layer" id="studio-svg-layer" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"></svg>
+                <div class="studio-html-layer" id="studio-html-layer"></div>
+
+                <svg class="native-cursor studio-cursor" id="studio-cursor" width="18" height="22" viewBox="0 0 20 24" fill="none" aria-hidden="true">
+                  <path d="M2 1.8L2 18.6L6.4 14.3L9.7 21.5L12.5 20.2L9.2 13L15.3 13L2 1.8Z" fill="#0B1220" stroke="#FFFFFF" stroke-width="1.6" stroke-linejoin="round"/>
+                </svg>
+
+                <div class="studio-coord-readout" id="studio-coord-readout">x: 620, y: 410</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="studio-signature-bar">
+            <code class="studio-signature" id="studio-signature">overlay_text_card(id: "tip_1", text: "Click Publish when ready", x: 620, y: 410, bg_color: "#FFFFFF")</code>
+            <button class="studio-replay-btn" id="studio-replay-btn" type="button" data-i18n="studio.runAgain">Run again</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         SECTION 4: CONTROLS, ZERO-OVERFLOW INSTALL & 4-STEP SETUP PREVIEW
+         ================================================================ -->
+    <section class="section section--install" id="install">
+      <div class="section-head">
+        <h2 data-i18n="s4.h2">Native shortcuts and guided setup</h2>
+        <p class="section-sub" data-i18n="s4.sub">Built in Swift 6 for macOS 15+ with zero background daemons. Clone, build, and launch in one command.</p>
+      </div>
+
+      <div class="shortcuts-grid">
+        <div class="shortcut-item">
+          <div class="keycap-pair">
+            <kbd class="keycap">⌃</kbd>
+            <kbd class="keycap keycap--wide">Space</kbd>
+          </div>
+          <h3 class="shortcut-title" data-i18n="sc.openTitle">Open or hide</h3>
+          <p class="shortcut-desc" data-i18n="sc.openDesc">Summon or minimize the top bar from any app.</p>
+        </div>
+        <div class="shortcut-item">
+          <div class="keycap-pair">
+            <kbd class="keycap">⌘</kbd>
+            <kbd class="keycap">D</kbd>
+          </div>
+          <h3 class="shortcut-title" data-i18n="sc.voiceTitle">Voice or type</h3>
+          <p class="shortcut-desc" data-i18n="sc.voiceDesc">Flip between the Cloud-Orb and Talk or type bar.</p>
+        </div>
+        <div class="shortcut-item">
+          <div class="keycap-pair">
+            <kbd class="keycap keycap--wide">Tab</kbd>
+          </div>
+          <h3 class="shortcut-title" data-i18n="sc.tabTitle">Approve action</h3>
+          <p class="shortcut-desc" data-i18n="sc.tabDesc">Confirm hovered Send, Delete, or Submit actions.</p>
+        </div>
+        <div class="shortcut-item">
+          <div class="keycap-pair">
+            <kbd class="keycap keycap--danger">Esc</kbd>
+            <kbd class="keycap keycap--danger">×2</kbd>
+          </div>
+          <h3 class="shortcut-title" data-i18n="sc.stopTitle">Stop task</h3>
+          <p class="shortcut-desc" data-i18n="sc.stopDesc">Halt the active run immediately without quitting.</p>
+        </div>
+      </div>
+
+      <!-- 1-Click Copy Install Bar -->
+      <div class="install-box">
+        <div class="install-box-top">
+          <div class="install-mode-toggle" role="tablist">
+            <button class="install-tab is-active" type="button" role="tab" aria-selected="true" data-cmd="run" data-i18n="install.cloneRun">Clone &amp; Run</button>
+            <button class="install-tab" type="button" role="tab" aria-selected="false" data-cmd="build" data-i18n="install.buildOnly">Build .app only</button>
+          </div>
+          <button class="copy-btn" id="copy-cmd-btn" type="button">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/>
+              <path d="M3.5 11H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h6.5A1.5 1.5 0 0 1 11 3v.5"/>
             </svg>
-            <span>Screen</span>
+            <span id="copy-cmd-label" data-i18n="install.copy">Copy</span>
           </button>
-          <button class="gate-tile is-ready" type="button" data-gate="control" aria-pressed="true">
-            <span class="gate-dot" aria-hidden="true"></span>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4 4l7.07 17 2.51-7.39L21 11.07 4 4z"/>
+        </div>
+        <div class="install-code-wrap">
+          <code class="install-code" id="install-code">git clone https://github.com/qkunio/OpenSkyDive.git &amp;&amp; cd OpenSkyDive &amp;&amp; ./scripts/build-app.sh --run</code>
+        </div>
+      </div>
+
+      <!-- Interactive Miniature 4-Step First-Launch Setup Preview -->
+      <div class="onboarding-preview">
+        <div class="onboarding-chrome">
+          <span class="traffic-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="onboarding-chrome-title" data-i18n="onb.chromeTitle">First-Launch Setup Preview</span>
+        </div>
+        <div class="onboarding-body">
+          <div class="onboarding-hero">
+            <svg class="onboarding-orb" width="44" height="44" viewBox="0 0 100 100" aria-hidden="true">
+              <use href="#cloud-orb-mark" fill="url(#orb-grad-live)"/>
             </svg>
-            <span>Control</span>
-          </button>
-          <button class="gate-tile is-ready" type="button" data-gate="mic" aria-pressed="true">
-            <span class="gate-dot" aria-hidden="true"></span>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0014 0M12 17v4"/>
-            </svg>
-            <span>Mic</span>
-          </button>
-          <button class="gate-tile" type="button" data-gate="key" aria-pressed="false">
-            <span class="gate-dot" aria-hidden="true"></span>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="7.5" cy="15.5" r="4.5"/><path d="M21 2l-9.6 9.6M15.5 7.5l3 3"/>
-            </svg>
-            <span>Gemini Key</span>
-          </button>
+            <div>
+              <h3 class="onboarding-heading" data-i18n="onb.heading">Meet OpenSkyDive</h3>
+              <p class="onboarding-sub" data-i18n="onb.sub">Four quick steps on first launch. Click any step to preview the checklist.</p>
+            </div>
+          </div>
+
+          <div class="onboarding-steps" id="onboarding-steps">
+            <div class="setup-row is-done" data-setup-step="key">
+              <div class="setup-step-main">
+                <span class="setup-index">1</span>
+                <div>
+                  <div class="setup-name" data-i18n="onb.s1Title">Gemini Key</div>
+                  <div class="setup-detail" data-i18n="onb.s1Desc">Paste your key or auto-detect GEMINI_API_KEY.</div>
+                </div>
+              </div>
+              <button class="setup-action-btn" type="button" data-setup-toggle="key">Verified ✓</button>
+            </div>
+
+            <div class="setup-row is-done" data-setup-step="screen">
+              <div class="setup-step-main">
+                <span class="setup-index">2</span>
+                <div>
+                  <div class="setup-name" data-i18n="onb.s2Title">Screen</div>
+                  <div class="setup-detail" data-i18n="onb.s2Desc">Lets OpenSkyDive see your active apps live.</div>
+                </div>
+              </div>
+              <button class="setup-action-btn" type="button" data-setup-toggle="screen">Ready ✓</button>
+            </div>
+
+            <div class="setup-row" data-setup-step="accessibility">
+              <div class="setup-step-main">
+                <span class="setup-index">3</span>
+                <div>
+                  <div class="setup-name" data-i18n="onb.s3Title">Accessibility</div>
+                  <div class="setup-detail" data-i18n="onb.s3Desc">Allows pointer clicks, scrolling, and typing with a draggable Dock icon helper.</div>
+                </div>
+              </div>
+              <button class="setup-action-btn" type="button" data-setup-toggle="accessibility">Grant access</button>
+            </div>
+
+            <div class="setup-row" data-setup-step="mic">
+              <div class="setup-step-main">
+                <span class="setup-index">4</span>
+                <div>
+                  <div class="setup-name" data-i18n="onb.s4Title">Mic (Optional)</div>
+                  <div class="setup-detail" data-i18n="onb.s4Desc">Enable hands-free voice or skip to start in Talk or type mode.</div>
+                </div>
+              </div>
+              <button class="setup-action-btn" type="button" data-setup-toggle="mic">Allow or Skip</button>
+            </div>
+          </div>
+
+          <div class="onboarding-footer">
+            <div class="onboarding-shortcut-note">
+              <span data-i18n="onb.shortcutLabel">Shortcut:</span> <kbd class="inline-kbd">⌃ Space</kbd>
+              <span class="onboarding-progress" id="onboarding-progress">2 of 4 steps checked</span>
+            </div>
+            <button class="onboarding-start-btn" id="onboarding-start-btn" type="button" data-i18n="onb.startBtn">Start OpenSkyDive</button>
+          </div>
         </div>
       </div>
     </section>
@@ -659,10 +892,9 @@
   <footer class="site-footer">
     <div class="footer-inner">
       <div class="footer-brand">
-        <img src="./assets/icon.svg" alt="" width="20" height="20">
-        <span>OpenSkyDive</span>
+        <img src="./assets/icon.svg" alt="" width="22" height="22">
+        <span data-i18n="footer.meta">OpenSkyDive · MIT License · macOS 15+ · Powered by Gemini 4 Live</span>
       </div>
-      <div class="footer-meta">macOS 15+ · Swift 6 · Gemini 4 Live</div>
       <a class="footer-link" href="https://github.com/qkunio/OpenSkyDive" target="_blank" rel="noopener noreferrer">GitHub</a>
     </div>
   </footer>

@@ -1,29 +1,67 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
   <defs>
-    <linearGradient id="osd-sky" x1="160" y1="100" x2="864" y2="924" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="50%" stop-color="#0A66FF"/>
-      <stop offset="100%" stop-color="#091A42"/>
+    <!-- Pale icy-blue macOS HIG squircle surface -->
+    <linearGradient id="sq-bg" x1="512" y1="88" x2="512" y2="936" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F4FAFF"/>
+      <stop offset="52%" stop-color="#E2F2FF"/>
+      <stop offset="100%" stop-color="#C8E6FF"/>
     </linearGradient>
-    <radialGradient id="osd-glow" cx="332" cy="320" r="340" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.45"/>
-      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    <radialGradient id="sq-ambient" cx="512" cy="480" r="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7CE8FF" stop-opacity="0.48"/>
+      <stop offset="68%" stop-color="#38B6FF" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#295BFF" stop-opacity="0"/>
     </radialGradient>
-    <filter id="osd-shadow" x="260" y="260" width="520" height="540" filterUnits="userSpaceOnUse">
-      <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#04102A" flood-opacity="0.42"/>
+    <!-- Luminous 7-lobe cyan-to-cobalt watercolor cloud gradient -->
+    <radialGradient id="cloud-base" cx="420" cy="360" r="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B8F6FF"/>
+      <stop offset="28%" stop-color="#6FE0FF"/>
+      <stop offset="66%" stop-color="#2FA4FF"/>
+      <stop offset="100%" stop-color="#2458F6"/>
+    </radialGradient>
+    <radialGradient id="cloud-sheen" cx="385" cy="325" r="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="60%" stop-color="#C8F7FF" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#2FA4FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="cloud-depth" cx="655" cy="690" r="270" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E40AF" stop-opacity="0.46"/>
+      <stop offset="100%" stop-color="#295BFF" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Centered dark-navy rounded pointer triangle -->
+    <linearGradient id="pointer-navy" x1="450" y1="418" x2="600" y2="612" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#16356A"/>
+      <stop offset="55%" stop-color="#0C2148"/>
+      <stop offset="100%" stop-color="#071530"/>
+    </linearGradient>
+    <filter id="cloud-shadow" x="120" y="130" width="784" height="790" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="26" stdDeviation="30" flood-color="#1D5BD6" flood-opacity="0.34"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="12" flood-color="#38BDF8" flood-opacity="0.32"/>
+    </filter>
+    <filter id="pointer-shadow" x="380" y="380" width="280" height="280" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#06142E" flood-opacity="0.32"/>
     </filter>
   </defs>
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#osd-sky)"/>
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#osd-glow)"/>
-  <rect x="102" y="102" width="820" height="820" rx="183" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="4"/>
-  <circle cx="512" cy="512" r="306" stroke="#7DD3FC" stroke-opacity="0.48" stroke-width="14" stroke-linecap="round" stroke-dasharray="310 110 220 140" transform="rotate(-32 512 512)"/>
-  <circle cx="512" cy="512" r="218" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="8" stroke-linecap="round" stroke-dasharray="180 96"/>
-  <circle cx="332" cy="320" r="46" stroke="#BAE6FD" stroke-opacity="0.85" stroke-width="10"/>
-  <circle cx="332" cy="320" r="88" stroke="#7DD3FC" stroke-opacity="0.40" stroke-width="8"/>
-  <circle cx="748" cy="677" r="18" fill="#E0F2FE"/>
-  <circle cx="748" cy="677" r="32" stroke="#7DD3FC" stroke-opacity="0.45" stroke-width="6"/>
-  <g filter="url(#osd-shadow)">
-    <path d="M332 320 L691 509 L505 527 Z" fill="#FFFFFF"/>
-    <path d="M332 320 L505 527 L453 707 Z" fill="#BFE2FF"/>
+
+  <!-- macOS Squircle (848x848 inset 88px) -->
+  <rect x="88" y="88" width="848" height="848" rx="194" fill="url(#sq-bg)"/>
+  <rect x="88" y="88" width="848" height="848" rx="194" fill="url(#sq-ambient)"/>
+  <rect x="91" y="91" width="842" height="842" rx="191" stroke="#FFFFFF" stroke-opacity="0.88" stroke-width="6"/>
+  <rect x="89.5" y="89.5" width="845" height="845" rx="192.5" stroke="#93C5FD" stroke-opacity="0.42" stroke-width="3"/>
+
+  <!-- Soft outer luminous halo behind 7-lobe cloud -->
+  <circle cx="512" cy="512" r="326" fill="#7CE8FF" fill-opacity="0.22"/>
+
+  <!-- 7-lobe scalloped glowing sky-blue Cloud-Orb -->
+  <g filter="url(#cloud-shadow)">
+    <path d="M 512.00 208.00 C 596.59 208.00 600.30 270.38 623.07 281.35 C 645.85 292.32 696.94 256.32 749.68 322.46 C 802.42 388.59 755.96 430.39 761.58 455.03 C 767.21 479.68 827.20 497.18 808.38 579.65 C 789.56 662.12 727.91 651.85 712.15 671.61 C 696.39 691.38 720.11 749.19 643.90 785.89 C 567.69 822.60 537.28 768.00 512.00 768.00 C 486.72 768.00 456.31 822.60 380.10 785.89 C 303.89 749.19 327.61 691.38 311.85 671.61 C 296.09 651.85 234.44 662.12 215.62 579.65 C 196.80 497.18 256.79 479.68 262.42 455.03 C 268.04 430.39 221.58 388.59 274.32 322.46 C 327.06 256.32 378.15 292.32 400.93 281.35 C 423.70 270.38 427.41 208.00 512.00 208.00 Z" fill="url(#cloud-base)"/>
+    <path d="M 512.00 208.00 C 596.59 208.00 600.30 270.38 623.07 281.35 C 645.85 292.32 696.94 256.32 749.68 322.46 C 802.42 388.59 755.96 430.39 761.58 455.03 C 767.21 479.68 827.20 497.18 808.38 579.65 C 789.56 662.12 727.91 651.85 712.15 671.61 C 696.39 691.38 720.11 749.19 643.90 785.89 C 567.69 822.60 537.28 768.00 512.00 768.00 C 486.72 768.00 456.31 822.60 380.10 785.89 C 303.89 749.19 327.61 691.38 311.85 671.61 C 296.09 651.85 234.44 662.12 215.62 579.65 C 196.80 497.18 256.79 479.68 262.42 455.03 C 268.04 430.39 221.58 388.59 274.32 322.46 C 327.06 256.32 378.15 292.32 400.93 281.35 C 423.70 270.38 427.41 208.00 512.00 208.00 Z" fill="url(#cloud-sheen)"/>
+    <path d="M 512.00 208.00 C 596.59 208.00 600.30 270.38 623.07 281.35 C 645.85 292.32 696.94 256.32 749.68 322.46 C 802.42 388.59 755.96 430.39 761.58 455.03 C 767.21 479.68 827.20 497.18 808.38 579.65 C 789.56 662.12 727.91 651.85 712.15 671.61 C 696.39 691.38 720.11 749.19 643.90 785.89 C 567.69 822.60 537.28 768.00 512.00 768.00 C 486.72 768.00 456.31 822.60 380.10 785.89 C 303.89 749.19 327.61 691.38 311.85 671.61 C 296.09 651.85 234.44 662.12 215.62 579.65 C 196.80 497.18 256.79 479.68 262.42 455.03 C 268.04 430.39 221.58 388.59 274.32 322.46 C 327.06 256.32 378.15 292.32 400.93 281.35 C 423.70 270.38 427.41 208.00 512.00 208.00 Z" fill="url(#cloud-depth)"/>
+    <!-- Crisp white inner luminous rim -->
+    <path d="M 512.00 208.00 C 596.59 208.00 600.30 270.38 623.07 281.35 C 645.85 292.32 696.94 256.32 749.68 322.46 C 802.42 388.59 755.96 430.39 761.58 455.03 C 767.21 479.68 827.20 497.18 808.38 579.65 C 789.56 662.12 727.91 651.85 712.15 671.61 C 696.39 691.38 720.11 749.19 643.90 785.89 C 567.69 822.60 537.28 768.00 512.00 768.00 C 486.72 768.00 456.31 822.60 380.10 785.89 C 303.89 749.19 327.61 691.38 311.85 671.61 C 296.09 651.85 234.44 662.12 215.62 579.65 C 196.80 497.18 256.79 479.68 262.42 455.03 C 268.04 430.39 221.58 388.59 274.32 322.46 C 327.06 256.32 378.15 292.32 400.93 281.35 C 423.70 270.38 427.41 208.00 512.00 208.00 Z" stroke="#FFFFFF" stroke-opacity="0.74" stroke-width="11"/>
+  </g>
+
+  <!-- Centered dark-navy rounded pointer triangle -->
+  <g filter="url(#pointer-shadow)">
+    <path d="M 454 416 C 454 398 474 388 490 397 L 610 468 C 626 477 626 501 610 510 L 490 581 C 474 590 454 580 454 562 Z" transform="rotate(-14 522 496) translate(-4 14)" fill="url(#pointer-navy)" stroke="#7DD3FC" stroke-opacity="0.34" stroke-width="4"/>
   </g>
 </svg>

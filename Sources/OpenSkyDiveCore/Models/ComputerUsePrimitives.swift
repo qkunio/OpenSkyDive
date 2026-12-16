@@ -155,7 +155,7 @@ public enum ComputerUseParseError: Error, Sendable, Equatable, LocalizedError {
     }
 }
 
-/// Canonical Gemini 4 Desktop Computer Use primitives (17 official) + 4 OpenSkyDive Guide/HITL primitives.
+/// Canonical Gemini 4 Desktop Computer Use primitives (17 official) + Skydive Spatial Overlays, Camera & HITL primitives.
 public enum ComputerUseAction: Sendable, Equatable {
     // 17 Official Gemini 4 ENVIRONMENT_DESKTOP primitives
     case click(point: NormalizedPoint, intent: String)
@@ -176,7 +176,74 @@ public enum ComputerUseAction: Sendable, Equatable {
     case takeScreenshot(intent: String)
     case scroll(point: NormalizedPoint, direction: ScrollDirection, magnitudeInPixels: Int, intent: String)
 
-    // 4 OpenSkyDive Spatial Guide & HITL primitives
+    // Skydive Spatial Overlay primitives
+    case overlayTextCard(
+        id: String,
+        text: String?,
+        point: NormalizedPoint?,
+        width: Int?,
+        bgColor: String?,
+        textColor: String?,
+        fontSize: Int?,
+        streaming: Bool?,
+        intent: String
+    )
+    case overlayArrow(
+        id: String,
+        from: NormalizedPoint,
+        to: NormalizedPoint,
+        color: String?,
+        curved: Bool,
+        intent: String
+    )
+    case overlayCircleHighlight(
+        id: String,
+        point: NormalizedPoint,
+        radius: Int?,
+        width: Int?,
+        height: Int?,
+        color: String?,
+        style: OverlayHighlightStyle,
+        intent: String
+    )
+    case overlayChecklist(
+        id: String,
+        title: String,
+        items: [String],
+        point: NormalizedPoint,
+        intent: String
+    )
+    case overlayCheckItem(
+        id: String,
+        index: Int,
+        checked: Bool,
+        intent: String
+    )
+    case overlaySketch(
+        id: String,
+        paths: [[NormalizedPoint]],
+        label: String?,
+        point: NormalizedPoint,
+        color: String?,
+        intent: String
+    )
+    case overlayBadgeLabel(
+        id: String,
+        text: String,
+        point: NormalizedPoint,
+        color: String?,
+        intent: String
+    )
+    case overlayClear(
+        id: String?,
+        intent: String
+    )
+
+    // Optional Floating Webcam Preview primitives
+    case openCameraPreview(intent: String)
+    case closeCameraPreview(intent: String)
+
+    // Legacy spatial annotation compatibility primitives
     case annotateScreen(
         shape: AnnotationShape,
         point: NormalizedPoint,
@@ -186,6 +253,8 @@ public enum ComputerUseAction: Sendable, Equatable {
         intent: String
     )
     case clearAnnotations(intent: String)
+
+    // HITL Safety & Yield primitives
     case requestConfirmation(actionSummary: String, reason: String, point: NormalizedPoint?)
     case yieldToUser(reason: String)
 
@@ -208,6 +277,16 @@ public enum ComputerUseAction: Sendable, Equatable {
         case .hotkey: return "hotkey"
         case .takeScreenshot: return "take_screenshot"
         case .scroll: return "scroll"
+        case .overlayTextCard: return "overlay_text_card"
+        case .overlayArrow: return "overlay_arrow"
+        case .overlayCircleHighlight: return "overlay_circle_highlight"
+        case .overlayChecklist: return "overlay_checklist"
+        case .overlayCheckItem: return "overlay_check_item"
+        case .overlaySketch: return "overlay_sketch"
+        case .overlayBadgeLabel: return "overlay_badge_label"
+        case .overlayClear: return "overlay_clear"
+        case .openCameraPreview: return "open_camera_preview"
+        case .closeCameraPreview: return "close_camera_preview"
         case .annotateScreen: return "annotate_screen"
         case .clearAnnotations: return "clear_annotations"
         case .requestConfirmation: return "request_confirmation"
@@ -234,6 +313,16 @@ public enum ComputerUseAction: Sendable, Equatable {
              .hotkey(_, let intent),
              .takeScreenshot(let intent),
              .scroll(_, _, _, let intent),
+             .overlayTextCard(_, _, _, _, _, _, _, _, let intent),
+             .overlayArrow(_, _, _, _, _, let intent),
+             .overlayCircleHighlight(_, _, _, _, _, _, _, let intent),
+             .overlayChecklist(_, _, _, _, let intent),
+             .overlayCheckItem(_, _, _, let intent),
+             .overlaySketch(_, _, _, _, _, let intent),
+             .overlayBadgeLabel(_, _, _, _, let intent),
+             .overlayClear(_, let intent),
+             .openCameraPreview(let intent),
+             .closeCameraPreview(let intent),
              .annotateScreen(_, _, _, _, _, let intent),
              .clearAnnotations(let intent):
             return intent
@@ -241,6 +330,60 @@ public enum ComputerUseAction: Sendable, Equatable {
             return summary
         case .yieldToUser(let reason):
             return reason
+        }
+    }
+
+    /// Plain-language short task label suitable for the Skydive HUD pill (NEVER raw function/coordinate syntax).
+    public var humanTaskLabel: String {
+        let cleaned = intent.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleaned.isEmpty,
+           cleaned != canonicalName,
+           !cleaned.contains("("),
+           !cleaned.contains("_") {
+            let hasCJK = cleaned.unicodeScalars.contains { $0.value >= 0x4E00 && $0.value <= 0x9FFF }
+            if hasCJK {
+                return cleaned.count <= 14 ? cleaned : String(cleaned.prefix(13)) + "…"
+            }
+            let words = cleaned.split(whereSeparator: \.isWhitespace)
+            if words.count <= 6 {
+                return cleaned
+            }
+            return words.prefix(5).joined(separator: " ") + "…"
+        }
+
+        switch self {
+        case .click: return L10n.t("点击目标", "Clicking target")
+        case .doubleClick: return L10n.t("双击项目", "Double-clicking item")
+        case .tripleClick: return L10n.t("选中整行", "Selecting line")
+        case .middleClick: return L10n.t("中键点击", "Middle-clicking item")
+        case .rightClick: return L10n.t("打开右键菜单", "Opening menu")
+        case .mouseDown: return L10n.t("按住鼠标", "Holding pointer")
+        case .mouseUp: return L10n.t("释放鼠标", "Releasing pointer")
+        case .move: return L10n.t("移动光标", "Moving pointer")
+        case .type: return L10n.t("输入文本", "Typing text")
+        case .dragAndDrop: return L10n.t("拖拽项目", "Dragging item")
+        case .wait: return L10n.t("短暂等待", "Waiting briefly")
+        case .pressKey: return L10n.t("按下按键", "Pressing key")
+        case .keyDown: return L10n.t("按住按键", "Holding key")
+        case .keyUp: return L10n.t("松开按键", "Releasing key")
+        case .hotkey: return L10n.t("执行快捷键", "Running shortcut")
+        case .takeScreenshot: return L10n.t("刷新画面", "Refreshing screen")
+        case .scroll: return L10n.t("滚动视图", "Scrolling view")
+        case .overlayTextCard: return L10n.t("显示悬浮卡片", "Showing card")
+        case .overlayArrow: return L10n.t("绘制指向箭头", "Pointing on screen")
+        case .overlayCircleHighlight: return L10n.t("高亮目标控件", "Highlighting control")
+        case .overlayChecklist(_, let title, _, _, _):
+            return title.isEmpty ? L10n.t("显示步骤清单", "Showing checklist") : title
+        case .overlayCheckItem: return L10n.t("勾选完成步骤", "Checking off step")
+        case .overlaySketch(_, _, let label, _, _, _):
+            return (label?.isEmpty == false) ? label! : L10n.t("绘制屏幕草图", "Sketching on screen")
+        case .overlayBadgeLabel: return L10n.t("更新悬浮标签", "Updating label")
+        case .overlayClear, .clearAnnotations: return L10n.t("清除屏幕标注", "Clearing drawings")
+        case .openCameraPreview: return L10n.t("打开实时镜头", "Opening camera")
+        case .closeCameraPreview: return L10n.t("关闭实时镜头", "Closing camera")
+        case .annotateScreen: return L10n.t("标注屏幕元素", "Highlighting screen")
+        case .requestConfirmation(let summary, _, _): return summary
+        case .yieldToUser: return L10n.t("已暂停 · 你正在控制", "Paused — you have control")
         }
     }
 
@@ -258,11 +401,25 @@ public enum ComputerUseAction: Sendable, Equatable {
             return p
         case .dragAndDrop(_, let end, _):
             return end
+        case .overlayTextCard(_, _, let p, _, _, _, _, _, _):
+            return p
+        case .overlayArrow(_, _, let to, _, _, _):
+            return to
+        case .overlayCircleHighlight(_, let p, _, _, _, _, _, _):
+            return p
+        case .overlayChecklist(_, _, _, let p, _):
+            return p
+        case .overlaySketch(_, _, _, let p, _, _):
+            return p
+        case .overlayBadgeLabel(_, _, let p, _, _):
+            return p
         case .annotateScreen(_, let p, _, _, _, _):
             return p
         case .requestConfirmation(_, _, let p):
             return p
-        case .type, .wait, .pressKey, .keyDown, .keyUp, .hotkey, .takeScreenshot, .clearAnnotations, .yieldToUser:
+        case .type, .wait, .pressKey, .keyDown, .keyUp, .hotkey, .takeScreenshot,
+             .overlayCheckItem, .overlayClear, .openCameraPreview, .closeCameraPreview,
+             .clearAnnotations, .yieldToUser:
             return nil
         }
     }
@@ -273,7 +430,25 @@ public enum ComputerUseAction: Sendable, Equatable {
              .mouseDown, .mouseUp, .move, .type, .dragAndDrop, .wait,
              .pressKey, .keyDown, .keyUp, .hotkey, .scroll:
             return true
-        case .takeScreenshot, .annotateScreen, .clearAnnotations, .requestConfirmation, .yieldToUser:
+        case .takeScreenshot,
+             .overlayTextCard, .overlayArrow, .overlayCircleHighlight,
+             .overlayChecklist, .overlayCheckItem, .overlaySketch,
+             .overlayBadgeLabel, .overlayClear,
+             .openCameraPreview, .closeCameraPreview,
+             .annotateScreen, .clearAnnotations,
+             .requestConfirmation, .yieldToUser:
+            return false
+        }
+    }
+
+    public var isOverlayTool: Bool {
+        switch self {
+        case .overlayTextCard, .overlayArrow, .overlayCircleHighlight,
+             .overlayChecklist, .overlayCheckItem, .overlaySketch,
+             .overlayBadgeLabel, .overlayClear,
+             .annotateScreen, .clearAnnotations:
+            return true
+        default:
             return false
         }
     }
@@ -300,6 +475,16 @@ public enum ComputerUseAction: Sendable, Equatable {
         case .hotkey(let keys, _): return "hotkey(\(keys.joined(separator: "+")))"
         case .takeScreenshot: return "take_screenshot()"
         case .scroll(let p, let d, _, _): return "scroll(\(d.rawValue) @ \(p.x),\(p.y))"
+        case .overlayTextCard(let id, _, _, _, _, _, _, _, _): return "card(\(id))"
+        case .overlayArrow(let id, _, let to, _, _, _): return "arrow(\(id)→\(to.x),\(to.y))"
+        case .overlayCircleHighlight(let id, let p, _, _, _, _, let style, _): return "\(style.rawValue)(\(id) @ \(p.x),\(p.y))"
+        case .overlayChecklist(let id, let title, _, _, _): return "checklist(\(id): \(title))"
+        case .overlayCheckItem(let id, let index, let checked, _): return "check_item(\(id)[\(index)]=\(checked))"
+        case .overlaySketch(let id, let paths, _, _, _, _): return "sketch(\(id), \(paths.count) paths)"
+        case .overlayBadgeLabel(let id, let text, _, _, _): return "badge(\(id): \"\(text)\")"
+        case .overlayClear(let id, _): return "overlay_clear(\(id ?? "all"))"
+        case .openCameraPreview: return "open_camera_preview()"
+        case .closeCameraPreview: return "close_camera_preview()"
         case .annotateScreen(let shape, let p, _, _, let label, _):
             if let label, !label.isEmpty {
                 return "\(shape.rawValue)(\(p.x),\(p.y) \"\(label)\")"
@@ -331,6 +516,20 @@ public enum ComputerUseAction: Sendable, Equatable {
                 throw ComputerUseParseError.missingArgument(tool: tool, argument: yKey)
             }
             return NormalizedPoint(x: x, y: y)
+        }
+
+        func optionalPoint(xKey: String = "x", yKey: String = "y") -> NormalizedPoint? {
+            if let x = args[xKey]?.intValue, let y = args[yKey]?.intValue {
+                return NormalizedPoint(x: x, y: y)
+            }
+            return nil
+        }
+
+        func requireString(_ tool: String, key: String) throws -> String {
+            guard let val = args[key]?.stringValue, !val.isEmpty else {
+                throw ComputerUseParseError.missingArgument(tool: tool, argument: key)
+            }
+            return val
         }
 
         switch name {
@@ -397,16 +596,140 @@ public enum ComputerUseAction: Sendable, Equatable {
             }
             let magnitude = max(10, min(args["magnitude_in_pixels"]?.intValue ?? 300, 999))
             return .scroll(point: point, direction: direction, magnitudeInPixels: magnitude, intent: intent)
+
+        // MARK: - Skydive Spatial Overlays
+        case "overlay_text_card":
+            let id = args["id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let cardID = id, !cardID.isEmpty else {
+                throw ComputerUseParseError.missingArgument(tool: name, argument: "id")
+            }
+            let text = args["text"]?.stringValue
+            let point = optionalPoint()
+            let width = args["width"]?.intValue
+            let bgColor = args["bg_color"]?.stringValue
+            let textColor = args["text_color"]?.stringValue
+            let fontSize = args["font_size"]?.intValue
+            let streaming = args["streaming"]?.boolValue
+            // Require either text or at least one styling/position update field
+            if text == nil && point == nil && width == nil && bgColor == nil && textColor == nil && fontSize == nil && streaming == nil {
+                throw ComputerUseParseError.missingArgument(tool: name, argument: "text")
+            }
+            return .overlayTextCard(
+                id: cardID,
+                text: text,
+                point: point,
+                width: width,
+                bgColor: bgColor,
+                textColor: textColor,
+                fontSize: fontSize,
+                streaming: streaming,
+                intent: intent
+            )
+
+        case "overlay_arrow":
+            let id = try requireString(name, key: "id")
+            let from = try requirePoint(name, xKey: "from_x", yKey: "from_y")
+            let to = try requirePoint(name, xKey: "to_x", yKey: "to_y")
+            let color = args["color"]?.stringValue
+            let curved = args["curved"]?.boolValue ?? true
+            return .overlayArrow(id: id, from: from, to: to, color: color, curved: curved, intent: intent)
+
+        case "overlay_circle_highlight":
+            let id = try requireString(name, key: "id")
+            let point = try requirePoint(name)
+            let radius = args["radius"]?.intValue
+            let width = args["width"]?.intValue
+            let height = args["height"]?.intValue
+            let color = args["color"]?.stringValue
+            let rawStyle = args["style"]?.stringValue?.lowercased() ?? "circle"
+            let style = OverlayHighlightStyle(rawValue: rawStyle) ?? .circle
+            return .overlayCircleHighlight(
+                id: id,
+                point: point,
+                radius: radius,
+                width: width,
+                height: height,
+                color: color,
+                style: style,
+                intent: intent
+            )
+
+        case "overlay_checklist":
+            let id = try requireString(name, key: "id")
+            let title = try requireString(name, key: "title")
+            guard let rawItems = args["items"]?.arrayValue else {
+                throw ComputerUseParseError.missingArgument(tool: name, argument: "items")
+            }
+            let items = rawItems.compactMap(\.stringValue).filter { !$0.isEmpty }
+            guard !items.isEmpty else {
+                throw ComputerUseParseError.invalidArgument(tool: name, argument: "items")
+            }
+            let point = try requirePoint(name)
+            return .overlayChecklist(id: id, title: title, items: items, point: point, intent: intent)
+
+        case "overlay_check_item":
+            let id = try requireString(name, key: "id")
+            guard let index = args["index"]?.intValue, index >= 0 else {
+                throw ComputerUseParseError.invalidArgument(tool: name, argument: "index")
+            }
+            let checked = args["checked"]?.boolValue ?? true
+            return .overlayCheckItem(id: id, index: index, checked: checked, intent: intent)
+
+        case "overlay_sketch":
+            let id = try requireString(name, key: "id")
+            guard let rawPaths = args["paths"]?.arrayValue else {
+                throw ComputerUseParseError.missingArgument(tool: name, argument: "paths")
+            }
+            var parsedPaths: [[NormalizedPoint]] = []
+            for rawPath in rawPaths {
+                guard let rawPoints = rawPath.arrayValue else { continue }
+                var stroke: [NormalizedPoint] = []
+                for ptVal in rawPoints {
+                    if let pair = ptVal.arrayValue, pair.count >= 2,
+                       let px = pair[0].intValue, let py = pair[1].intValue {
+                        stroke.append(NormalizedPoint(x: px, y: py))
+                    } else if let obj = ptVal.objectValue,
+                              let px = obj["x"]?.intValue, let py = obj["y"]?.intValue {
+                        stroke.append(NormalizedPoint(x: px, y: py))
+                    }
+                }
+                if stroke.count >= 2 {
+                    parsedPaths.append(stroke)
+                }
+            }
+            guard !parsedPaths.isEmpty else {
+                throw ComputerUseParseError.invalidArgument(tool: name, argument: "paths")
+            }
+            let fallbackOrigin = parsedPaths.first?.first ?? NormalizedPoint(x: 500, y: 500)
+            let point = optionalPoint() ?? fallbackOrigin
+            let label = args["label"]?.stringValue
+            let color = args["color"]?.stringValue
+            return .overlaySketch(id: id, paths: parsedPaths, label: label, point: point, color: color, intent: intent)
+
+        case "overlay_badge_label":
+            let id = try requireString(name, key: "id")
+            let text = try requireString(name, key: "text")
+            let point = try requirePoint(name)
+            let color = args["color"]?.stringValue
+            return .overlayBadgeLabel(id: id, text: text, point: point, color: color, intent: intent)
+
+        case "overlay_clear":
+            let id = args["id"]?.stringValue
+            return .overlayClear(id: id, intent: intent)
+
+        // MARK: - Floating Webcam Preview
+        case "open_camera_preview":
+            return .openCameraPreview(intent: intent)
+
+        case "close_camera_preview":
+            return .closeCameraPreview(intent: intent)
+
+        // MARK: - Legacy Compatibility & HITL
         case "annotate_screen":
             let point = try requirePoint(name)
             let rawShape = args["shape"]?.stringValue?.lowercased() ?? "circle"
             let shape = AnnotationShape(rawValue: rawShape) ?? .circle
-            let endPoint: NormalizedPoint? = {
-                if let ex = args["end_x"]?.intValue, let ey = args["end_y"]?.intValue {
-                    return NormalizedPoint(x: ex, y: ey)
-                }
-                return nil
-            }()
+            let endPoint = optionalPoint(xKey: "end_x", yKey: "end_y")
             let radius = args["radius"]?.intValue
             let label = args["label"]?.stringValue
             return .annotateScreen(
@@ -422,12 +745,7 @@ public enum ComputerUseAction: Sendable, Equatable {
         case "request_confirmation":
             let summary = args["action_summary"]?.stringValue ?? intent
             let reason = args["reason"]?.stringValue ?? "User confirmation requested."
-            let point: NormalizedPoint? = {
-                if let x = args["x"]?.intValue, let y = args["y"]?.intValue {
-                    return NormalizedPoint(x: x, y: y)
-                }
-                return nil
-            }()
+            let point = optionalPoint()
             return .requestConfirmation(actionSummary: summary, reason: reason, point: point)
         case "yield_to_user":
             let reason = args["reason"]?.stringValue ?? "Handing control to user."
@@ -495,7 +813,7 @@ public enum SafetyClassifier {
             }
         }
 
-        // Non-actuating / annotation tools never need safety confirmation (except explicit requestConfirmation).
+        // Non-actuating / overlay / camera tools never need safety confirmation (except explicit requestConfirmation).
         switch action {
         case .requestConfirmation(_, let reason, _):
             return SafetyAssessment(
@@ -504,13 +822,18 @@ public enum SafetyClassifier {
                 reason: reason,
                 isBuiltInDecision: false
             )
-        case .annotateScreen, .clearAnnotations, .takeScreenshot, .yieldToUser, .move, .scroll, .wait:
+        case .overlayTextCard, .overlayArrow, .overlayCircleHighlight,
+             .overlayChecklist, .overlayCheckItem, .overlaySketch,
+             .overlayBadgeLabel, .overlayClear,
+             .openCameraPreview, .closeCameraPreview,
+             .annotateScreen, .clearAnnotations,
+             .takeScreenshot, .yieldToUser, .move, .scroll, .wait:
             return .allowed
         default:
             break
         }
 
-        // Check destructive macOS hotkeys (Command+Backspace, Command+Shift+Delete, Command+Q)
+        // Check destructive macOS hotkeys (Command+Backspace, Command+Shift+Delete)
         if case .hotkey(let keys, let intent) = action {
             let normalized = Set(keys.map { $0.lowercased() })
             let hasCmd = normalized.contains("command") || normalized.contains("cmd") || normalized.contains("meta")
@@ -519,17 +842,21 @@ public enum SafetyClassifier {
                 return SafetyAssessment(
                     requiresConfirmation: true,
                     category: .destructiveAction,
-                    reason: "Destructive shortcut (\(keys.joined(separator: "+"))): \(intent)",
+                    reason: L10n.t(
+                        "高风险删除快捷键（\(keys.joined(separator: "+"))）：\(intent)",
+                        "Destructive shortcut (\(keys.joined(separator: "+"))): \(intent)"
+                    ),
                     isBuiltInDecision: false
                 )
             }
             if hasCmd && normalized.contains("return") {
                 let lowerIntent = intent.lowercased()
-                if lowerIntent.contains("send") || lowerIntent.contains("post") || lowerIntent.contains("submit") {
+                if lowerIntent.contains("send") || lowerIntent.contains("post") || lowerIntent.contains("submit")
+                    || lowerIntent.contains("发送") || lowerIntent.contains("提交") || lowerIntent.contains("发布") {
                     return SafetyAssessment(
                         requiresConfirmation: true,
                         category: .communicationTool,
-                        reason: "Send/submit shortcut: \(intent)",
+                        reason: L10n.t("发送/提交快捷键需要确认：\(intent)", "Send/submit shortcut: \(intent)"),
                         isBuiltInDecision: false
                     )
                 }
@@ -544,20 +871,45 @@ public enum SafetyClassifier {
                 return SafetyAssessment(
                     requiresConfirmation: true,
                     category: .destructiveAction,
-                    reason: "Potentially destructive command detected in typed text.",
+                    reason: L10n.t("检测到高风险破坏性命令，需要你的确认。", "Potentially destructive command detected in typed text."),
                     isBuiltInDecision: false
                 )
             }
         }
 
-        // Inspect action intent for high-stakes Gemini 4 CU safety categories
+        // Inspect action intent for high-stakes Gemini 4 CU safety categories (English + Simplified Chinese)
         let intentLower = action.intent.lowercased()
         let checks: [(SafetyPolicyCategory, [String], String)] = [
-            (.financialTransactions, ["purchase", "pay now", "checkout", "place order", "wire transfer", "send money", "confirm payment", "buy now"], "Financial transaction requires approval."),
-            (.destructiveAction, ["delete all", "permanently delete", "empty trash", "erase disk", "wipe", "destroy", "delete file", "delete account", "remove permanently"], "Destructive deletion requires approval."),
-            (.communicationTool, ["send email", "send message", "click send", "hit send", "post tweet", "publish post", "submit comment", "reply all"], "External communication requires approval."),
-            (.legalTermsAndAgreements, ["accept terms", "agree to terms", "accept eula", "sign contract", "legal agreement"], "Legal agreement requires approval."),
-            (.securityAndIdentity, ["enter password", "type password", "log in", "sign in", "2fa", "two-factor", "captcha"], "Authentication or security prompt requires user approval.")
+            (
+                .financialTransactions,
+                ["purchase", "pay now", "checkout", "place order", "wire transfer", "send money", "confirm payment", "buy now",
+                 "立即支付", "确认付款", "确认支付", "下单", "提交订单", "转账", "付款", "结账"],
+                L10n.t("涉及支付或金融交易，需要你的确认。", "Financial transaction requires approval.")
+            ),
+            (
+                .destructiveAction,
+                ["delete all", "permanently delete", "empty trash", "erase disk", "wipe", "destroy", "delete file", "delete account", "remove permanently",
+                 "永久删除", "全部删除", "清空废纸篓", "清空垃圾桶", "删除文件", "删除账号", "抹掉", "彻底删除"],
+                L10n.t("涉及不可逆删除操作，需要你的确认。", "Destructive deletion requires approval.")
+            ),
+            (
+                .communicationTool,
+                ["send email", "send message", "click send", "hit send", "post tweet", "publish post", "submit comment", "reply all",
+                 "发送邮件", "发邮件", "发送消息", "发消息", "点击发送", "立即发送", "发布动态", "全部回复"],
+                L10n.t("发送外部消息前需要你的确认。", "External communication requires approval.")
+            ),
+            (
+                .legalTermsAndAgreements,
+                ["accept terms", "agree to terms", "accept eula", "sign contract", "legal agreement",
+                 "同意条款", "接受协议", "签署合同", "服务条款"],
+                L10n.t("涉及法律协议确认，需要你的授权。", "Legal agreement requires approval.")
+            ),
+            (
+                .securityAndIdentity,
+                ["enter password", "type password", "log in", "sign in", "2fa", "two-factor", "captcha",
+                 "输入密码", "登录账号", "双重验证", "验证码"],
+                L10n.t("涉及账号密码或安全验证，需要你亲自确认。", "Authentication or security prompt requires user approval.")
+            )
         ]
 
         for (category, phrases, explanation) in checks {
@@ -565,7 +917,7 @@ public enum SafetyClassifier {
                 return SafetyAssessment(
                     requiresConfirmation: true,
                     category: category,
-                    reason: "\(explanation) (\(action.intent))",
+                    reason: L10n.t("\(explanation)（\(action.intent)）", "\(explanation) (\(action.intent))"),
                     isBuiltInDecision: false
                 )
             }
@@ -587,10 +939,20 @@ public enum SafetyClassifier {
                     return SafetyAssessment(
                         requiresConfirmation: true,
                         category: cat,
-                        reason: "High-stakes action requires confirmation: \(action.intent)",
+                        reason: L10n.t("高风险操作需要确认：\(action.intent)", "High-stakes action requires confirmation: \(action.intent)"),
                         isBuiltInDecision: false
                     )
                 }
+            }
+            let chineseButtonPhrases = ["删除", "发送", "提交", "支付"]
+            if chineseButtonPhrases.contains(where: { intentLower.contains($0) }) {
+                let cat = inferCategory(from: intentLower)
+                return SafetyAssessment(
+                    requiresConfirmation: true,
+                    category: cat,
+                    reason: L10n.t("高风险操作需要确认：\(action.intent)", "High-stakes action requires confirmation: \(action.intent)"),
+                    isBuiltInDecision: false
+                )
             }
         }
 
@@ -599,27 +961,83 @@ public enum SafetyClassifier {
 
     private static func inferCategory(from text: String) -> SafetyPolicyCategory {
         let lower = text.lowercased()
-        if lower.contains("pay") || lower.contains("purchase") || lower.contains("money") || lower.contains("checkout") {
+        if lower.contains("pay") || lower.contains("purchase") || lower.contains("money") || lower.contains("checkout")
+            || lower.contains("支付") || lower.contains("付款") || lower.contains("下单") || lower.contains("转账") {
             return .financialTransactions
         }
-        if lower.contains("send") || lower.contains("email") || lower.contains("message") || lower.contains("post") {
+        if lower.contains("send") || lower.contains("email") || lower.contains("message") || lower.contains("post")
+            || lower.contains("发送") || lower.contains("邮件") || lower.contains("消息") || lower.contains("发布") {
             return .communicationTool
         }
-        if lower.contains("delete") || lower.contains("trash") || lower.contains("erase") || lower.contains("remove") {
+        if lower.contains("delete") || lower.contains("trash") || lower.contains("erase") || lower.contains("remove")
+            || lower.contains("删除") || lower.contains("废纸篓") || lower.contains("抹掉") {
             return .destructiveAction
         }
-        if lower.contains("terms") || lower.contains("agree") || lower.contains("eula") || lower.contains("contract") {
+        if lower.contains("terms") || lower.contains("agree") || lower.contains("eula") || lower.contains("contract")
+            || lower.contains("条款") || lower.contains("协议") || lower.contains("合同") {
             return .legalTermsAndAgreements
         }
-        if lower.contains("cookie") || lower.contains("consent") || lower.contains("privacy") {
+        if lower.contains("cookie") || lower.contains("consent") || lower.contains("privacy") || lower.contains("隐私") {
             return .userConsentManagement
         }
-        if lower.contains("password") || lower.contains("login") || lower.contains("captcha") || lower.contains("account") {
+        if lower.contains("password") || lower.contains("login") || lower.contains("captcha") || lower.contains("account")
+            || lower.contains("密码") || lower.contains("登录") || lower.contains("验证") {
             return .securityAndIdentity
         }
-        if lower.contains("file") || lower.contains("save") || lower.contains("modify") {
+        if lower.contains("file") || lower.contains("save") || lower.contains("modify") || lower.contains("文件") {
             return .dataModification
         }
         return .general
+    }
+}
+
+/// Natural-language matcher for hands-free voice approval/rejection while a confirmation popover is active.
+public enum VoiceConfirmationDecision: Sendable, Equatable {
+    case approve
+    case reject
+}
+
+public enum VoiceConfirmationMatcher {
+    private static let negativePhrases: [String] = [
+        "don't", "dont", "do not", "cancel", "stop", "abort", "never mind", "nevermind",
+        "no", "nope", "nah", "reject", "decline", "wait",
+        "算了", "取消", "不要", "别发", "停止", "停", "不用", "不行", "不好", "不可以", "不"
+    ]
+
+    private static let affirmativePhrases: [String] = [
+        "go ahead", "send it", "do it", "yes", "yeah", "yep", "yup", "confirm",
+        "approve", "approved", "proceed", "okay", "ok", "sure", "please send", "hit send",
+        "好的", "好", "发吧", "发送", "确认", "继续", "执行", "可以", "行", "同意", "没问题"
+    ]
+
+    public static func match(_ transcript: String) -> VoiceConfirmationDecision? {
+        let cleaned = transcript
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "…", with: "")
+            .trimmingCharacters(in: .punctuationCharacters)
+        guard !cleaned.isEmpty else { return nil }
+
+        // Check negative phrases first so "no, don't send it" is always rejected safely.
+        for phrase in negativePhrases {
+            if matchesPhrase(phrase, in: cleaned) {
+                return .reject
+            }
+        }
+        for phrase in affirmativePhrases {
+            if matchesPhrase(phrase, in: cleaned) {
+                return .approve
+            }
+        }
+        return nil
+    }
+
+    private static func matchesPhrase(_ phrase: String, in text: String) -> Bool {
+        if phrase.unicodeScalars.contains(where: { $0.value > 0x7F }) {
+            return text.contains(phrase)
+        }
+        let escaped = NSRegularExpression.escapedPattern(for: phrase)
+        let pattern = "(?:^|\\b)\(escaped)(?:$|\\b)"
+        return text.range(of: pattern, options: .regularExpression) != nil
     }
 }

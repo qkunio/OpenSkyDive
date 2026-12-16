@@ -26,10 +26,10 @@ public enum GeminiLiveClientError: Error, Sendable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidEndpoint: return "Invalid Gemini Live WebSocket endpoint URL."
-        case .missingAPIKey: return "GEMINI_API_KEY is not configured."
-        case .notConnected: return "Gemini Live WebSocket session is not connected."
-        case .encodingFailed(let msg): return "Failed to encode Gemini Live wire payload: \(msg)"
+        case .invalidEndpoint: return L10n.t("无效的 Gemini Live WebSocket 地址。", "Invalid Gemini Live WebSocket endpoint URL.")
+        case .missingAPIKey: return L10n.t("请先配置 GEMINI_API_KEY。", "GEMINI_API_KEY is not configured.")
+        case .notConnected: return L10n.t("Gemini Live 实时会话尚未连接。", "Gemini Live WebSocket session is not connected.")
+        case .encodingFailed(let msg): return L10n.t("Gemini Live 消息编码失败：\(msg)", "Failed to encode Gemini Live wire payload: \(msg)")
         }
     }
 }

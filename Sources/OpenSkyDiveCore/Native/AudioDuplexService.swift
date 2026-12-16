@@ -10,9 +10,9 @@ public enum AudioDuplexError: Error, Sendable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidInputFormat(let desc):
-            return "Audio input hardware reported an invalid format: \(desc)"
+            return L10n.t("麦克风输入格式无效：\(desc)", "Audio input hardware reported an invalid format: \(desc)")
         case .converterCreationFailed(let desc):
-            return "Could not configure 16kHz PCM audio converter: \(desc)"
+            return L10n.t("无法创建 16kHz PCM 音频转换器：\(desc)", "Could not configure 16kHz PCM audio converter: \(desc)")
         }
     }
 }

@@ -1,48 +1,77 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" fill="none">
   <defs>
-    <linearGradient id="og-bg" x1="0" y1="0" x2="1200" y2="630" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#08111E"/>
-      <stop offset="55%" stop-color="#0D1E3A"/>
-      <stop offset="100%" stop-color="#09162B"/>
+    <linearGradient id="og-sky" x1="0" y1="0" x2="1200" y2="630" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F2F9FF"/>
+      <stop offset="55%" stop-color="#E4F2FF"/>
+      <stop offset="100%" stop-color="#D1EAFF"/>
     </linearGradient>
-    <radialGradient id="og-zenith" cx="600" cy="40" r="540" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.28"/>
-      <stop offset="100%" stop-color="#08111E" stop-opacity="0"/>
+    <radialGradient id="og-glow" cx="920" cy="240" r="460" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7CE8FF" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#7CE8FF" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="og-icon-sky" x1="16" y1="10" x2="86" y2="92" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="50%" stop-color="#0A66FF"/>
-      <stop offset="100%" stop-color="#091A42"/>
+    <radialGradient id="og-cloud" cx="42" cy="36" r="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B8F6FF"/>
+      <stop offset="32%" stop-color="#6FE0FF"/>
+      <stop offset="70%" stop-color="#2FA4FF"/>
+      <stop offset="100%" stop-color="#2458F6"/>
+    </radialGradient>
+    <linearGradient id="og-bar" x1="0" y1="0" x2="480" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#89E2FF" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#58C4FF" stop-opacity="0.82"/>
     </linearGradient>
+    <filter id="og-shadow" x="-20%" y="-20%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#1D5BD6" flood-opacity="0.22"/>
+    </filter>
   </defs>
-  <rect width="1200" height="630" fill="url(#og-bg)"/>
-  <rect width="1200" height="630" fill="url(#og-zenith)"/>
-  <rect x="28" y="28" width="1144" height="574" rx="28" stroke="#38BDF8" stroke-opacity="0.32" stroke-width="2"/>
-  <g transform="translate(88 156) scale(1.12)">
-    <rect x="10" y="10" width="82.4" height="82.4" rx="18.5" fill="url(#og-icon-sky)"/>
-    <circle cx="51.2" cy="51.2" r="30.6" stroke="#7DD3FC" stroke-opacity="0.5" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="31 11 22 14" transform="rotate(-32 51.2 51.2)"/>
-    <circle cx="33.2" cy="32" r="5" stroke="#BAE6FD" stroke-opacity="0.88" stroke-width="1.2"/>
-    <path d="M33.2 32 L69.1 50.9 L50.5 52.7 Z" fill="#FFFFFF"/>
-    <path d="M33.2 32 L50.5 52.7 L45.3 70.7 Z" fill="#BFE2FF"/>
+
+  <rect width="1200" height="630" fill="url(#og-sky)"/>
+  <rect width="1200" height="630" fill="url(#og-glow)"/>
+  <rect x="28" y="28" width="1144" height="574" rx="28" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="2"/>
+
+  <!-- Brand Lockup with 7-lobe Cloud-Orb -->
+  <g transform="translate(88 86) scale(1.15)" filter="url(#og-shadow)">
+    <path d="M 50.00 5.50 C 62.38 5.50 62.93 14.61 66.27 16.21 C 69.61 17.82 77.07 12.57 84.79 22.25 C 92.51 31.94 85.74 38.05 86.56 41.66 C 87.38 45.27 96.14 47.83 93.38 59.90 C 90.63 71.97 81.63 70.49 79.32 73.38 C 77.01 76.28 80.46 84.72 69.31 90.09 C 58.15 95.47 53.70 87.50 50.00 87.50 C 46.30 87.50 41.85 95.47 30.69 90.09 C 19.54 84.72 22.99 76.28 20.68 73.38 C 18.37 70.49 9.37 71.97 6.62 59.90 C 3.86 47.83 12.62 45.27 13.44 41.66 C 14.26 38.05 7.49 31.94 15.21 22.25 C 22.93 12.57 30.39 17.82 33.73 16.21 C 37.07 14.61 37.62 5.50 50.00 5.50 Z" fill="url(#og-cloud)" stroke="#FFFFFF" stroke-width="2.2"/>
+    <path d="M 41 36 C 41 33.5 44 32 46.4 33.4 L 64 43.8 C 66.4 45.2 66.4 48.6 64 50 L 46.4 60.4 C 44 61.8 41 60.3 41 57.8 Z" transform="rotate(-14 51 47) translate(0 2)" fill="#0B1F44"/>
   </g>
-  <text x="236" y="218" fill="#F0F6FC" font-family="Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif" font-size="64" font-weight="700" letter-spacing="-2">OpenSkyDive</text>
-  <text x="236" y="276" fill="#8EA6C2" font-family="Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif" font-size="30" font-weight="500">See, speak, and steer macOS with Gemini 4 Live.</text>
-  <!-- Visual floating capsule motif -->
-  <rect x="236" y="344" width="440" height="64" rx="32" fill="#0F1C2E" fill-opacity="0.9" stroke="#D2E8FF" stroke-opacity="0.2" stroke-width="1.5"/>
-  <circle cx="272" cy="376" r="16" stroke="#38BDF8" stroke-width="2.5"/>
-  <rect x="263" y="370" width="3" height="12" rx="1.5" fill="#38BDF8"/>
-  <rect x="270" y="366" width="3" height="20" rx="1.5" fill="#38BDF8"/>
-  <rect x="277" y="371" width="3" height="10" rx="1.5" fill="#38BDF8"/>
-  <rect x="308" y="360" width="136" height="32" rx="16" fill="#14243A"/>
-  <rect x="311" y="363" width="46" height="26" rx="13" fill="#3B5BFF"/>
-  <text x="334" y="381" text-anchor="middle" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="600">Act</text>
-  <text x="379" y="381" text-anchor="middle" fill="#8EA6C2" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="500">Guide</text>
-  <text x="421" y="381" text-anchor="middle" fill="#8EA6C2" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="500">Voice</text>
-  <rect x="468" y="360" width="184" height="32" rx="16" fill="#14243A"/>
-  <text x="560" y="381" text-anchor="middle" fill="#BAE6FD" font-family="JetBrains Mono, monospace" font-size="15" font-weight="500">click(750, 750)</text>
-  <!-- Visual spatial guide circle + cursor on right -->
-  <circle cx="950" cy="360" r="88" stroke="#22D3EE" stroke-width="3.5" stroke-dasharray="480 40" stroke-linecap="round"/>
-  <circle cx="950" cy="360" r="120" stroke="#3B5BFF" stroke-opacity="0.35" stroke-width="2"/>
-  <path d="M944 354 L992 380 L967 382 L960 407 Z" fill="#FFFFFF" stroke="#3B5BFF" stroke-width="3" stroke-linejoin="round"/>
-  <text x="236" y="492" fill="#7DD3FC" font-family="JetBrains Mono, monospace" font-size="20">16kHz PCM · 1fps JPEG · Gemini 4 Live · 0..999 Desktop CU · macOS 15+</text>
+
+  <text x="224" y="150" fill="#0B172A" font-family="Plus Jakarta Sans, PingFang SC, Hiragino Sans GB, Noto Sans SC, sans-serif" font-size="60" font-weight="700" letter-spacing="-1.5">OpenSkyDive</text>
+  <text x="92" y="248" fill="#0B172A" font-family="Plus Jakarta Sans, PingFang SC, Hiragino Sans GB, Noto Sans SC, sans-serif" font-size="38" font-weight="700" letter-spacing="-0.8">Use your Mac at the speed of thought.</text>
+  <text x="92" y="298" fill="#435773" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Plus Jakarta Sans, sans-serif" font-size="24" font-weight="500">看屏、开口，实时操控你的 Mac · Gemini 4 Live macOS Companion</text>
+
+  <!-- Authentic Sky-Blue Talk or type HUD bar -->
+  <g transform="translate(92 366)" filter="url(#og-shadow)">
+    <rect width="490" height="68" rx="34" fill="url(#og-bar)" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="2"/>
+    <g transform="translate(18 14) scale(0.4)">
+      <path d="M 50.00 5.50 C 62.38 5.50 62.93 14.61 66.27 16.21 C 69.61 17.82 77.07 12.57 84.79 22.25 C 92.51 31.94 85.74 38.05 86.56 41.66 C 87.38 45.27 96.14 47.83 93.38 59.90 C 90.63 71.97 81.63 70.49 79.32 73.38 C 77.01 76.28 80.46 84.72 69.31 90.09 C 58.15 95.47 53.70 87.50 50.00 87.50 C 46.30 87.50 41.85 95.47 30.69 90.09 C 19.54 84.72 22.99 76.28 20.68 73.38 C 18.37 70.49 9.37 71.97 6.62 59.90 C 3.86 47.83 12.62 45.27 13.44 41.66 C 14.26 38.05 7.49 31.94 15.21 22.25 C 22.93 12.57 30.39 17.82 33.73 16.21 C 37.07 14.61 37.62 5.50 50.00 5.50 Z" fill="url(#og-cloud)" stroke="#FFFFFF" stroke-width="3"/>
+      <path d="M 41 36 C 41 33.5 44 32 46.4 33.4 L 64 43.8 C 66.4 45.2 66.4 48.6 64 50 L 46.4 60.4 C 44 61.8 41 60.3 41 57.8 Z" transform="rotate(-14 51 47) translate(0 2)" fill="#0B1F44"/>
+    </g>
+    <text x="74" y="42" fill="#0B2244" font-family="Plus Jakarta Sans, PingFang SC, sans-serif" font-size="21" font-weight="500">Talk or type · 说话或输入</text>
+    <rect x="314" y="21" width="2.5" height="26" rx="1.2" fill="#0A7AFF"/>
+    <!-- 4-bar waveform -->
+    <rect x="384" y="28" width="4" height="12" rx="2" fill="#0B2244"/>
+    <rect x="392" y="21" width="4" height="26" rx="2" fill="#0B2244"/>
+    <rect x="400" y="25" width="4" height="18" rx="2" fill="#0B2244"/>
+    <rect x="408" y="30" width="4" height="8" rx="2" fill="#0B2244"/>
+    <!-- Solid stop circle -->
+    <circle cx="452" cy="34" r="19" fill="#0B172A"/>
+    <rect x="445" y="27" width="14" height="14" rx="3" fill="#FFFFFF"/>
+  </g>
+
+  <!-- Floating White Skydive Card + Tab Popover on Right -->
+  <g transform="translate(676 326)" filter="url(#og-shadow)">
+    <rect width="430" height="114" rx="22" fill="#FFFFFF" fill-opacity="0.96"/>
+    <text x="26" y="48" fill="#0B172A" font-family="Plus Jakarta Sans, PingFang SC, sans-serif" font-size="21" font-weight="600">1. Quick Selection (W)</text>
+    <text x="26" y="82" fill="#435773" font-family="PingFang SC, Plus Jakarta Sans, sans-serif" font-size="18" font-weight="500">Live floating guides &amp; 实时屏幕标注</text>
+    <circle cx="338" cy="76" r="6" fill="#0B172A"/>
+  </g>
+
+  <!-- Dark Contextual Tab Popover -->
+  <g transform="translate(744 476)" filter="url(#og-shadow)">
+    <rect width="308" height="54" rx="14" fill="#1A1B1E"/>
+    <circle cx="30" cy="27" r="11" fill="#FFFFFF"/>
+    <path d="M 25 27 L 28.5 30.5 L 35 23.5" stroke="#1A1B1E" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="52" y="34" fill="#FFFFFF" font-family="Plus Jakarta Sans, PingFang SC, sans-serif" font-size="18" font-weight="600">Tab to send · 按 Tab 确认</text>
+  </g>
+
+  <text x="92" y="534" fill="#435773" font-family="JetBrains Mono, PingFang SC, sans-serif" font-size="18" font-weight="500">⌃Space · ⌘D · Tab · Esc ×2 · macOS 15+ · Gemini 4 Live</text>
 </svg>

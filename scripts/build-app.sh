@@ -51,8 +51,8 @@ done
 
 APP_NAME="OpenSkyDive"
 BUNDLE_ID="dev.openskydive.app"
-APP_VERSION="0.1.0"
-BUILD_NUMBER="1"
+APP_VERSION="0.2.0"
+BUILD_NUMBER="2"
 DIST_DIR="$ROOT_DIR/dist"
 APP_DIR="$DIST_DIR/${APP_NAME}.app"
 SVG_ICON="$ROOT_DIR/Sources/OpenSkyDiveApp/Assets/AppIcon.svg"
@@ -181,6 +181,7 @@ render_fallback_icon() {
   cat > "$script_path" <<'SWIFT'
 import AppKit
 import CoreGraphics
+import Foundation
 
 let outPath = CommandLine.arguments[1]
 let size = 1024
@@ -197,17 +198,55 @@ ctx.saveGState()
 ctx.addPath(squircle)
 ctx.clip()
 let cs = CGColorSpaceCreateDeviceRGB()
-let colors = [
-    CGColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 1.0),
-    CGColor(red: 0.04, green: 0.40, blue: 1.00, alpha: 1.0),
-    CGColor(red: 0.035, green: 0.10, blue: 0.26, alpha: 1.0)
+let bgColors = [
+    CGColor(red: 0.90, green: 0.96, blue: 1.00, alpha: 1.0),
+    CGColor(red: 0.78, green: 0.91, blue: 1.00, alpha: 1.0)
 ] as CFArray
-let grad = CGGradient(colorsSpace: cs, colors: colors, locations: [0.0, 0.5, 1.0])!
-ctx.drawLinearGradient(grad, start: CGPoint(x: 160, y: 924), end: CGPoint(x: 864, y: 100), options: [])
+let bgGrad = CGGradient(colorsSpace: cs, colors: bgColors, locations: [0.0, 1.0])!
+ctx.drawLinearGradient(bgGrad, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 100), options: [])
+
+// 7-lobe scalloped glowing sky-blue Cloud-Orb
+let cloudPath = CGMutablePath()
+let center = CGPoint(x: 512, y: 512)
+let baseR: CGFloat = 248
+let lobeAmp: CGFloat = 34
+let steps = 280
+for i in 0...steps {
+    let theta = (CGFloat(i) / CGFloat(steps)) * .pi * 2.0
+    let r = baseR + lobeAmp * cos(7.0 * theta)
+    let pt = CGPoint(x: center.x + r * cos(theta), y: center.y + r * sin(theta))
+    if i == 0 { cloudPath.move(to: pt) } else { cloudPath.addLine(to: pt) }
+}
+cloudPath.closeSubpath()
+ctx.saveGState()
+ctx.addPath(cloudPath)
+ctx.clip()
+let orbColors = [
+    CGColor(red: 0.49, green: 0.91, blue: 1.00, alpha: 1.0),
+    CGColor(red: 0.18, green: 0.64, blue: 1.00, alpha: 1.0),
+    CGColor(red: 0.16, green: 0.36, blue: 1.00, alpha: 1.0)
+] as CFArray
+let orbGrad = CGGradient(colorsSpace: cs, colors: orbColors, locations: [0.0, 0.55, 1.0])!
+ctx.drawRadialGradient(orbGrad, startCenter: CGPoint(x: 470, y: 560), startRadius: 20, endCenter: center, endRadius: 300, options: [.drawsAfterEndLocation])
 ctx.restoreGState()
+
+// Crisp white outer rim on cloud
+ctx.addPath(cloudPath)
 ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.85))
-ctx.setLineWidth(36)
-ctx.strokeEllipse(in: CGRect(x: 272, y: 272, width: 480, height: 480))
+ctx.setLineWidth(14)
+ctx.strokePath()
+
+// Centered dark-navy rounded pointer triangle
+let pointer = CGMutablePath()
+pointer.move(to: CGPoint(x: 455, y: 590))
+pointer.addLine(to: CGPoint(x: 610, y: 512))
+pointer.addLine(to: CGPoint(x: 455, y: 434))
+pointer.addLine(to: CGPoint(x: 486, y: 512))
+pointer.closeSubpath()
+ctx.addPath(pointer)
+ctx.setFillColor(CGColor(red: 0.06, green: 0.11, blue: 0.24, alpha: 1.0))
+ctx.fillPath()
+ctx.restoreGState()
 NSGraphicsContext.restoreGraphicsState()
 let png = rep.representation(using: .png, properties: [:])!
 try png.write(to: URL(fileURLWithPath: outPath))
@@ -254,6 +293,11 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 <dict>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>zh-Hans</string>
+    </array>
     <key>CFBundleDisplayName</key>
     <string>${APP_NAME}</string>
     <key>CFBundleExecutable</key>
@@ -275,20 +319,44 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>LSUIElement</key>
-    <true/>
+    <false/>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>OpenSkyDive listens to your voice so you can speak naturally with Gemini 4 Live while it sees and operates your Mac.</string>
     <key>NSScreenCaptureUsageDescription</key>
     <string>OpenSkyDive captures your display so Gemini 4 Live can see your screen, draw spatial guides, and execute Computer Use actions.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>OpenSkyDive optionally accesses your camera when you ask it to read physical notes or objects via the floating camera preview.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>OpenSkyDive uses macOS automation events to assist across applications.</string>
 </dict>
 </plist>
 PLIST
 
+mkdir -p "$APP_DIR/Contents/Resources/en.lproj" "$APP_DIR/Contents/Resources/zh-Hans.lproj"
+
+cat > "$APP_DIR/Contents/Resources/en.lproj/InfoPlist.strings" <<'STRINGS'
+"CFBundleDisplayName" = "OpenSkyDive";
+"CFBundleName" = "OpenSkyDive";
+"NSMicrophoneUsageDescription" = "OpenSkyDive listens to your voice so you can speak naturally with Gemini 4 Live while it sees and operates your Mac.";
+"NSScreenCaptureUsageDescription" = "OpenSkyDive captures your display so Gemini 4 Live can see your screen, draw spatial guides, and execute Computer Use actions.";
+"NSCameraUsageDescription" = "OpenSkyDive optionally accesses your camera when you ask it to read physical notes or objects via the floating camera preview.";
+"NSAppleEventsUsageDescription" = "OpenSkyDive uses macOS automation events to assist across applications.";
+STRINGS
+
+cat > "$APP_DIR/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" <<'STRINGS'
+"CFBundleDisplayName" = "OpenSkyDive";
+"CFBundleName" = "OpenSkyDive";
+"NSMicrophoneUsageDescription" = "OpenSkyDive 需要访问麦克风，以便你通过自然语音与 Gemini 4 Live 实时交流并操控 Mac。";
+"NSScreenCaptureUsageDescription" = "OpenSkyDive 需要屏幕录制权限，以便 Gemini 4 Live 实时查看屏幕内容、绘制视觉引导并执行桌面操作。";
+"NSCameraUsageDescription" = "当你希望 OpenSkyDive 通过浮动实时镜头识别纸质笔记或实物时，需要访问摄像头。";
+"NSAppleEventsUsageDescription" = "OpenSkyDive 使用 macOS 自动化事件跨应用协助完成你的指令。";
+STRINGS
+
 plutil -lint "$APP_DIR/Contents/Info.plist"
+plutil -lint "$APP_DIR/Contents/Resources/en.lproj/InfoPlist.strings"
+plutil -lint "$APP_DIR/Contents/Resources/zh-Hans.lproj/InfoPlist.strings"
 
 echo "==> Code-signing with identity: ${SIGN_IDENTITY}..."
 codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_DIR"
