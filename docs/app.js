@@ -12,7 +12,7 @@
       'nav.studio': 'Studio',
       'nav.install': 'Install',
       'hero.h1': 'Use your Mac at the speed of thought.',
-      'hero.sub': 'Talk or type from anywhere. OpenSkyDive watches your screen live and guides or acts with Gemini 4.',
+      'hero.sub': 'Talk or type from anywhere. OpenSkyDive pairs full-duplex Gemini 4 Live audio with adaptive multi-display vision, Liquid Glass guides, and native Mac control.',
       'hero.cta': 'Install for macOS',
       'tab.guide': 'Guide & Style',
       'tab.checklist': 'Checklist',
@@ -96,7 +96,7 @@
       'voice.yieldHint': 'Move your mouse inside the desktop to pause and take over.',
       'voice.yieldedHint': 'Paused immediately when you moved the mouse. Click Resume in the top pill.',
       's2.h2': 'Continuous live video, not turn-by-turn screenshots',
-      's2.sub': 'Traditional computer use pauses between static captures. OpenSkyDive streams your screen and voice live to Gemini 4 for instant guides and actions.',
+      's2.sub': 'Traditional computer use pauses between static captures. OpenSkyDive streams adaptive pixel-diff video and full-duplex AEC audio to Gemini 4 Live for instant guides and actions.',
       's2.legacyTitle': 'Previous computer use',
       's2.legacyNote': 'Stepped screenshots · ~4.5s per turn',
       's2.stepShot': 'Screenshot',
@@ -104,12 +104,12 @@
       's2.think': 'Think',
       's2.oneClick': '1 Click',
       's2.act': 'Act',
-      's2.liveNote': 'Continuous video & audio · Interruptible',
+      's2.liveNote': 'Full-duplex VPIO AEC · Pixel-diff vision · <50ms barge-in',
       's2.liveVideo': 'Live Video',
       's2.liveAudio': 'Live Audio',
-      's2.bidiSub': 'Bidi stream',
-      's2.outAction': 'Actions & Cursor',
-      's2.outCard': 'Floating Cards & Arrows',
+      's2.bidiSub': 'FIFO Bidi stream',
+      's2.outAction': 'Actions & Native Tools',
+      's2.outCard': 'Adaptive Glass Cards',
       'proto.capture': 'Live Capture',
       'proto.setup': 'Gemini 4 Live Setup',
       'proto.router': 'Tool & Safety Router',
@@ -118,8 +118,8 @@
       's3.h2': 'Every overlay and desktop action, testable live',
       's3.sub': 'Pick a tool below or click anywhere on the normalized 0..999 screen grid to see how OpenSkyDive renders guides and executes macOS actions.',
       's3.groupOverlays': 'Skydive Visual Overlays',
-      's3.groupDesktop': 'Gemini 4 ENVIRONMENT_DESKTOP',
-      's3.atomicPrefix': 'Also includes atomic primitives:',
+      's3.groupDesktop': 'Desktop Control & Native macOS',
+      's3.atomicPrefix': 'Also includes native macOS & atomic primitives:',
       'studio.winTitle': 'Notes · Project Brief',
       'studio.publishBtn': 'Publish',
       'studio.runAgain': 'Run again',
@@ -136,31 +136,34 @@
       'studio.ctxMenu': 'Copy · Rename · Share',
       'studio.typeSample': '"Q4 Launch Notes|"',
       'studio.waitSample': 'Waiting 1.0s · Watching live video',
+      'studio.openAppSample': 'Opened Notes.app · 18ms fast-path',
+      'studio.ctxSample': 'App: Notes · Window: Project Brief',
       's4.h2': 'Native shortcuts and guided setup',
-      's4.sub': 'Built in Swift 6 for macOS 15+ with zero background daemons. Clone, build, and launch in one command.',
+      's4.sub': 'Built in Swift 6 for macOS 15+ with zero background daemons. Supports persistent developer-certificate signing so macOS TCC permissions survive rebuilds.',
       'sc.openTitle': 'Open or hide',
-      'sc.openDesc': 'Summon or minimize the top bar from any app.',
+      'sc.openDesc': 'Summon or minimize the Liquid Glass HUD (falls back to ⌥Space if claimed by IME).',
       'sc.voiceTitle': 'Voice or type',
-      'sc.voiceDesc': 'Flip between the Cloud-Orb and Talk or type bar.',
+      'sc.voiceDesc': 'Toggle full-duplex voice globally (⌘D in HUD flips Cloud-Orb & Talk or type).',
       'sc.tabTitle': 'Approve action',
-      'sc.tabDesc': 'Confirm hovered Send, Delete, or Submit actions.',
+      'sc.tabDesc': 'Confirm hovered Send, Delete, or Submit actions (or finalized spoken confirmation).',
       'sc.stopTitle': 'Stop task',
       'sc.stopDesc': 'Halt the active run immediately without quitting.',
       'install.cloneRun': 'Clone & Run',
       'install.buildOnly': 'Build .app only',
+      'install.signed': 'Persistent Sign',
       'install.copy': 'Copy',
       'install.copied': 'Copied ✓',
       'onb.chromeTitle': 'First-Launch Setup Preview',
       'onb.heading': 'Meet OpenSkyDive',
       'onb.sub': 'Four quick steps on first launch. Click any step to preview the checklist.',
       'onb.s1Title': 'Gemini Key',
-      'onb.s1Desc': 'Paste your key or auto-detect GEMINI_API_KEY.',
+      'onb.s1Desc': 'Paste your key with 1-click live test or auto-detect GEMINI_API_KEY.',
       'onb.s2Title': 'Screen',
       'onb.s2Desc': 'Lets OpenSkyDive see your active apps live.',
       'onb.s3Title': 'Accessibility',
       'onb.s3Desc': 'Allows pointer clicks, scrolling, and typing with a draggable Dock icon helper.',
       'onb.s4Title': 'Mic (Optional)',
-      'onb.s4Desc': 'Enable hands-free voice or skip to start in Talk or type mode.',
+      'onb.s4Desc': 'Full-duplex VPIO AEC voice, or skip to start in typing + output-only mode.',
       'onb.shortcutLabel': 'Shortcut:',
       'onb.startBtn': 'Start OpenSkyDive',
       'onb.launchedBtn': 'OpenSkyDive Launched ✓',
@@ -182,7 +185,7 @@
       'nav.studio': '能力演练',
       'nav.install': '快速安装',
       'hero.h1': '看屏、开口，实时操控你的 Mac。',
-      'hero.sub': '实时视频与语音直连 Gemini 4 Live，直接执行 macOS 原生操作与屏幕标注引导。',
+      'hero.sub': '真全双工 Gemini 4 Live 语音与多屏自适应视觉，原生 Liquid Glass 悬浮标注与 macOS 桌面快路径操控。',
       'hero.cta': 'macOS 立即安装',
       'tab.guide': '标注与改色',
       'tab.checklist': '步骤清单',
@@ -266,7 +269,7 @@
       'voice.yieldHint': '将真实鼠标移入桌面区域，立即暂停并接管控制权。',
       'voice.yieldedHint': '检测到你的鼠标移动，已立即交还控制权。点击顶部「继续」可恢复。',
       's2.h2': '一条全双工流，从画面直达动作',
-      's2.sub': '传统逐帧截图代理每一步都要停下等待。OpenSkyDive 将屏幕视频与语音实时流式传给 Gemini 4 Live，即时给出标注与操控。',
+      's2.sub': '传统逐帧截图代理每一步都要停下等待。OpenSkyDive 将多屏像素差分视频与全双工 AEC 语音实时传给 Gemini 4 Live，即时给出标注与操控。',
       's2.legacyTitle': '传统逐帧截图代理',
       's2.legacyNote': '停顿截图 · 每步约 4.5 秒',
       's2.stepShot': '静态截图',
@@ -274,12 +277,12 @@
       's2.think': '单步思考',
       's2.oneClick': '单次点击',
       's2.act': '执行',
-      's2.liveNote': '连续音视频流 · 随时开口打断',
+      's2.liveNote': 'VPIO 硬件回声消除 · 像素差分视觉 · <50ms 抢话打断',
       's2.liveVideo': '实时视频',
       's2.liveAudio': '实时语音',
-      's2.bidiSub': '全双工实时流',
-      's2.outAction': '桌面动作与光标',
-      's2.outCard': '悬浮卡片与箭头',
+      's2.bidiSub': 'FIFO 全双工实时流',
+      's2.outAction': '桌面动作与原生工具',
+      's2.outCard': '自适应磨砂玻璃卡片',
       'proto.capture': '实时采集',
       'proto.setup': 'Gemini 4 Live 初始化',
       'proto.router': '工具与安全路由',
@@ -288,8 +291,8 @@
       's3.h2': '每一项屏幕标注与桌面原语，点一下就能试',
       's3.sub': '选择左侧任意工具，或直接点击右侧 0..999 归一化屏幕网格，实时查看 OpenSkyDive 的标注渲染与动作执行。',
       's3.groupOverlays': 'Skydive 视觉标注与镜头',
-      's3.groupDesktop': 'Gemini 4 桌面控制原语',
-      's3.atomicPrefix': '同时完整支持原子级原语：',
+      's3.groupDesktop': '桌面操控与 macOS 原生工具',
+      's3.atomicPrefix': '同时内置原生快路径与原子级原语：',
       'studio.winTitle': '备忘录 · 项目发布稿',
       'studio.publishBtn': '发布',
       'studio.runAgain': '再演练一次',
@@ -306,31 +309,34 @@
       'studio.ctxMenu': '拷贝 · 重命名 · 共享',
       'studio.typeSample': '「Q4 发布说明确认|」',
       'studio.waitSample': '等待 1.0 秒 · 持续观察画面',
+      'studio.openAppSample': '已直接唤起备忘录 · 18ms 快路径',
+      'studio.ctxSample': '应用：备忘录 · 窗口：项目发布稿',
       's4.h2': '原生 macOS 快捷键，一条命令上手',
-      's4.sub': '纯 Swift 6 打造，原生支持 macOS 15+，零外部运行时依赖。一条命令完成克隆、签名构建并启动。',
+      's4.sub': '纯 Swift 6 打造，原生支持 macOS 15+，零后台守护进程。支持持久化开发者证书签名，重建后自动保留 TCC 权限。',
       'sc.openTitle': '呼出 / 隐藏',
-      'sc.openDesc': '在任意应用里一键呼出或收起顶部悬浮栏。',
+      'sc.openDesc': '在任意应用里呼出或收起 Liquid Glass 悬浮栏（输入法占用时自动回退 ⌥Space）。',
       'sc.voiceTitle': '语音 / 输入',
-      'sc.voiceDesc': '在「说话或输入」栏与紧凑语音云球间无缝切换。',
+      'sc.voiceDesc': '全局切换全双工语音（HUD 内按 ⌘D 切换六瓣云球与输入栏）。',
       'sc.tabTitle': '确认敏感操作',
-      'sc.tabDesc': '悬停发送、删除或提交按钮时一键确认执行。',
+      'sc.tabDesc': '悬停发送、删除或提交按钮时一键确认（语音仅终态转写生效）。',
       'sc.stopTitle': '立即停止任务',
       'sc.stopDesc': '连按两次 Esc 立刻中止当前操作，不退出应用。',
       'install.cloneRun': '克隆并运行',
       'install.buildOnly': '仅构建 .app',
+      'install.signed': '持久化签名',
       'install.copy': '复制',
       'install.copied': '已复制 ✓',
       'onb.chromeTitle': '首次启动引导预览',
       'onb.heading': '你好，OpenSkyDive',
       'onb.sub': '首次打开仅需 4 步引导。点击任意步骤体验就绪检查状态。',
       'onb.s1Title': 'Gemini 密钥',
-      'onb.s1Desc': '粘贴 API 密钥，或自动读取环境变量 GEMINI_API_KEY。',
+      'onb.s1Desc': '粘贴 API 密钥支持一键连线测试，或自动读取 GEMINI_API_KEY。',
       'onb.s2Title': '屏幕录制',
       'onb.s2Desc': '允许 OpenSkyDive 实时查看当前窗口以定位控件。',
       'onb.s3Title': '辅助功能',
       'onb.s3Desc': '允许执行点击、滚动与键入，内置可拖拽应用图标助手。',
       'onb.s4Title': '麦克风（可选）',
-      'onb.s4Desc': '用于免提语音操控；偏好打字输入可直接跳过。',
+      'onb.s4Desc': 'VPIO 硬件回声消除全双工语音；跳过则以打字 + 仅播报模式启动。',
       'onb.shortcutLabel': '全局快捷键：',
       'onb.startBtn': '开始使用 OpenSkyDive',
       'onb.launchedBtn': 'OpenSkyDive 已启动 ✓',
@@ -1049,7 +1055,7 @@
     var inStage = macStage && (document.activeElement === macStage || macStage.contains(document.activeElement));
     var onBody = document.activeElement === document.body;
 
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd' && (inStage || onBody)) {
+    if ((e.metaKey || (e.ctrlKey && e.shiftKey)) && e.key.toLowerCase() === 'd' && (inStage || onBody)) {
       e.preventDefault();
       var nextMode = state.hudMode === 'bar' ? 'orb' : 'bar';
       setHudMode(nextMode, nextMode === 'bar');
@@ -1090,11 +1096,11 @@
       return {
         capture: {
           title: '实时采集',
-          meta: 'ScreenCaptureKit 进程过滤 + 16kHz 硬件回声消除音频',
+          meta: '多屏像素差分 SCK + 16kHz VPIO 硬件回声消除与看门狗',
           code:
-            '// 麦克风实时流：16kHz 单声道 Int16 PCM（VoiceProcessingIO 硬件回声消除）\n' +
+            '// 麦克风实时流：16kHz Int16 PCM · 50ms FIFO 分片 · CaptureHealthWatchdog 自动恢复死麦\n' +
             '{ "realtimeInput": { "audio": { "mimeType": "audio/pcm;rate=16000", "data": "<pcm16_b64>" } } }\n\n' +
-            '// 屏幕连续视频帧：通过 SCContentFilter 排除自身进程，零截图遮挡\n' +
+            '// 多屏自适应视觉：SCContentFilter 排除自身进程 + 感知像素差分过滤静态重复帧\n' +
             '{ "realtimeInput": { "video": { "mimeType": "image/jpeg", "data": "<screen_frame_b64>" } } }'
         },
         setup: {
@@ -1106,28 +1112,29 @@
             '    "model": "models/gemini-4-live",\n' +
             '    "generationConfig": {\n' +
             '      "responseModalities": ["AUDIO"],\n' +
-            '      "thinkingConfig": { "thinkingLevel": "MINIMAL" }\n' +
+            '      "thinkingConfig": { "thinkingLevel": "MINIMAL" } // 极速 MINIMAL · 标准 LOW\n' +
             '    },\n' +
-            '    "tools": [\n' +
-            '      { "computerUse": { "environment": "ENVIRONMENT_DESKTOP" } },\n' +
-            '      { "functionDeclarations": [\n' +
-            '        "overlay_text_card", "overlay_arrow", "overlay_circle_highlight",\n' +
-            '        "overlay_checklist", "overlay_sketch", "overlay_badge_label",\n' +
+            '    "tools": [{\n' +
+            '      "functionDeclarations": [\n' +
+            '        "click", "double_click", "type", "hotkey", "scroll", "drag_and_drop",\n' +
+            '        "open_application", "get_active_window_context", "clipboard_get",\n' +
+            '        "clipboard_set", "run_applescript", "run_shortcut",\n' +
+            '        "overlay_text_card", "overlay_arrow", "overlay_checklist",\n' +
             '        "open_camera_preview", "request_confirmation", "yield_to_user"\n' +
-            '      ] }\n' +
-            '    ]\n' +
+            '      ]\n' +
+            '    }]\n' +
             '  }\n' +
             '}'
         },
         router: {
           title: '工具与安全路由',
-          meta: '0..999 归一化网格 · 原地 Tab 确认 · 多模态 toolResponse',
+          meta: '0..999 网格 · 6 个原生工具 · 仅终态转写生效的 Tab 安全确认',
           code:
-            '// 敏感操作在目标按钮上方弹出深色确认气泡，支持按 Tab 或语音回复「好的 / 发吧」\n' +
+            '// 敏感操作悬停弹出确认气泡；语音确认仅对终态转写 (isInterim == false) 生效\n' +
             '{ "name": "request_confirmation", "args": {\n' +
             '  "action_summary": "发送邮件", "x": 740, "y": 720\n' +
             '} }\n\n' +
-            '// 执行动作后立刻回传最新屏幕 JPEG，让模型实时验证结果\n' +
+            '// 动作完成后直接复用 SCStream 最新帧回传，无需额外截图耗时\n' +
             '{ "toolResponse": { "functionResponses": [{ "id": "call_18", "name": "click",\n' +
             '  "response": { "status": "ok" },\n' +
             '  "parts": [{ "inlineData": { "mimeType": "image/jpeg", "data": "<after_b64>" } }]\n' +
@@ -1135,13 +1142,13 @@
         },
         output: {
           title: 'macOS 原生输出',
-          meta: 'CGEvent 0x4F534456 标记 + 透明穿透悬浮画布 NSPanel',
+          meta: '24kHz 抖动缓冲语音 + Keep focus 焦点归还 + 自适应防重叠磨砂卡片',
           code:
-            '// 映射至 CGDisplayBounds 逻辑坐标，并按「操作速度（稳健 / 均衡 / 极速）」平滑移动光标\n' +
-            'CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: pt, mouseButton: .left)\n' +
-            'event.setIntegerValueField(.eventSourceUserData, value: 0x4F534456) // 用于区分真实鼠标接管\n\n' +
-            '// 悬浮卡片、箭头与清单直接绘制在全屏透明覆盖层上，悬停左上角 × 即可关闭\n' +
-            'overlay_text_card(id: "mask_tip", text: "1. 左侧工具栏已高亮快速选择 (W)", x: 420, y: 310, bg_color: "#34C759")'
+            '// 24kHz PCM 50ms 抖动预缓冲播报（<50ms 抢话打断清槽，或切换「仅画面卡片」静音）\n' +
+            '// CGEvent 按「操作速度（稳健 / 均衡 / 极速）」执行，自动归还焦点给目标应用\n' +
+            'event.setIntegerValueField(.eventSourceUserData, value: 0x4F534456) // 后台线程检测真实鼠标接管\n\n' +
+            '// 悬浮卡片默认自动适配系统浅/深色磨砂玻璃，避开顶部 HUD 且永不重叠堆叠\n' +
+            'overlay_text_card(id: "mask_tip", text: "1. 左侧工具栏已高亮快速选择 (W)", x: 420, y: 310)'
         }
       };
     }
@@ -1149,11 +1156,11 @@
     return {
       capture: {
         title: 'Live Capture',
-        meta: 'ScreenCaptureKit PID Filter + 16kHz VoiceProcessingIO',
+        meta: 'Multi-Display Pixel-Diff SCK + 16kHz VPIO AEC & Watchdog',
         code:
-          '// 16kHz mono Int16 PCM microphone audio (hardware AEC enabled)\n' +
+          '// 16kHz mono Int16 PCM · 50ms FIFO chunks · VoiceProcessingIO AEC + CaptureHealthWatchdog\n' +
           '{ "realtimeInput": { "audio": { "mimeType": "audio/pcm;rate=16000", "data": "<pcm16_b64>" } } }\n\n' +
-          '// Continuous ScreenCaptureKit JPEG frames (OpenSkyDive PID excluded via SCContentFilter)\n' +
+          '// Multi-display ScreenCaptureKit · SCContentFilter PID exclusion + perceptual pixel-diff gate\n' +
           '{ "realtimeInput": { "video": { "mimeType": "image/jpeg", "data": "<screen_frame_b64>" } } }'
       },
       setup: {
@@ -1165,28 +1172,29 @@
           '    "model": "models/gemini-4-live",\n' +
           '    "generationConfig": {\n' +
           '      "responseModalities": ["AUDIO"],\n' +
-          '      "thinkingConfig": { "thinkingLevel": "MINIMAL" }\n' +
+          '      "thinkingConfig": { "thinkingLevel": "MINIMAL" } // Fastest: MINIMAL · Default: LOW\n' +
           '    },\n' +
-          '    "tools": [\n' +
-          '      { "computerUse": { "environment": "ENVIRONMENT_DESKTOP" } },\n' +
-          '      { "functionDeclarations": [\n' +
-          '        "overlay_text_card", "overlay_arrow", "overlay_circle_highlight",\n' +
-          '        "overlay_checklist", "overlay_sketch", "overlay_badge_label",\n' +
+          '    "tools": [{\n' +
+          '      "functionDeclarations": [\n' +
+          '        "click", "double_click", "type", "hotkey", "scroll", "drag_and_drop",\n' +
+          '        "open_application", "get_active_window_context", "clipboard_get",\n' +
+          '        "clipboard_set", "run_applescript", "run_shortcut",\n' +
+          '        "overlay_text_card", "overlay_arrow", "overlay_checklist",\n' +
           '        "open_camera_preview", "request_confirmation", "yield_to_user"\n' +
-          '      ] }\n' +
-          '    ]\n' +
+          '      ]\n' +
+          '    }]\n' +
           '  }\n' +
           '}'
       },
       router: {
         title: 'Tool & Safety Router',
-        meta: '0..999 Normalized Grid · Contextual Tab Confirmation · Multimodal toolResponse',
+        meta: '0..999 Grid · 6 Native macOS Tools · Finalized-Only Tab HITL',
         code:
-          '// Sensitive action pauses over target button for Tab or spoken "yes / go ahead"\n' +
+          '// Sensitive actions hover & pause; spoken approval strictly requires finalized transcripts\n' +
           '{ "name": "request_confirmation", "args": {\n' +
           '  "action_summary": "send email now", "x": 740, "y": 720\n' +
           '} }\n\n' +
-          '// Post-action verification returns fresh JPEG inside functionResponses\n' +
+          '// Post-action verification reuses fresh SCStream frames inside multimodal toolResponse\n' +
           '{ "toolResponse": { "functionResponses": [{ "id": "call_18", "name": "click",\n' +
           '  "response": { "status": "ok" },\n' +
           '  "parts": [{ "inlineData": { "mimeType": "image/jpeg", "data": "<after_b64>" } }]\n' +
@@ -1194,13 +1202,13 @@
       },
       output: {
         title: 'Native macOS Output',
-        meta: 'CGEvent 0x4F534456 + Click-Through Spatial Overlay NSPanel',
+        meta: '24kHz Jitter-Buffered Voice + Keep Focus + Adaptive Glass Cards',
         code:
-          '// Desktop action mapped onto CGDisplayBounds, paced by Action Speed (Deliberate / Balanced / Fast)\n' +
-          'CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: pt, mouseButton: .left)\n' +
-          'event.setIntegerValueField(.eventSourceUserData, value: 0x4F534456) // tagged to detect human mouse yield\n\n' +
-          '// Floating cards & drawings render directly on transparent macOS overlay window\n' +
-          'overlay_text_card(id: "mask_tip", text: "1. Quick Selection (W)", x: 420, y: 310, bg_color: "#34C759")'
+          '// 24kHz PCM 50ms jitter pre-roll (<50ms local barge-in flush, or silent Visual Cards Only)\n' +
+          '// CGEvent paced by Action Speed (Deliberate / Balanced / Fast) with Keep focus auto-return\n' +
+          'event.setIntegerValueField(.eventSourceUserData, value: 0x4F534456) // background CGEventTap yield\n\n' +
+          '// System-adaptive frosted glass cards with HUD exclusion clamping & anti-overlap layout\n' +
+          'overlay_text_card(id: "mask_tip", text: "1. Quick Selection (W)", x: 420, y: 310)'
       }
     };
   }
@@ -1319,7 +1327,7 @@
           '<div class="studio-overlay-card" style="left:' + xPct + ';top:' + yPct + '">' +
           t('studio.cardMsg') + ' <span class="stream-dot" aria-hidden="true"></span>' +
           '</div>';
-        sig = 'overlay_text_card(id: "tip_1", text: "' + t('studio.cardMsg') + '", x: ' + nx + ', y: ' + ny + ', bg_color: "#FFFFFF")';
+        sig = 'overlay_text_card(id: "tip_1", text: "' + t('studio.cardMsg') + '", x: ' + nx + ', y: ' + ny + ')';
         break;
 
       case 'overlay_arrow': {
@@ -1395,6 +1403,20 @@
         sig = 'request_confirmation(action_summary: "' + (isZh ? '发布备忘录' : 'publish note now') + '", reason: "' + (isZh ? '公开操作需确认' : 'Public publish action') + '", x: ' + nx + ', y: ' + ny + ')';
         break;
 
+      case 'open_application':
+        moveStudioCursor(nx, ny, false);
+        studioHtml.innerHTML =
+          '<div class="studio-key-pill" style="left:50%;top:54%">' + t('studio.openAppSample') + '</div>';
+        sig = 'open_application(name: "Notes", intent: "' + (isZh ? '直接唤起备忘录应用' : 'Focus Notes app directly') + '")';
+        break;
+
+      case 'get_active_window_context':
+        moveStudioCursor(nx, ny, false);
+        studioHtml.innerHTML =
+          '<div class="studio-overlay-card" style="left:50%;top:52%">' + t('studio.ctxSample') + '</div>';
+        sig = 'get_active_window_context(intent: "' + (isZh ? '读取当前窗口与应用上下文' : 'Inspect active app & window title') + '")';
+        break;
+
       case 'click':
         moveStudioCursor(nx, ny, true);
         studioHtml.innerHTML = '<div class="studio-ripple" style="left:' + xPct + ';top:' + yPct + '"></div>';
@@ -1450,7 +1472,7 @@
         studioSvg.innerHTML =
           '<path d="M ' + nx + ' ' + Math.max(120, ny - 140) + ' L ' + nx + ' ' + Math.min(880, ny + 140) + '" stroke="#0A7AFF" stroke-width="8" stroke-linecap="round"/>' +
           '<path d="M ' + (nx - 32) + ' ' + Math.min(880, ny + 100) + ' L ' + nx + ' ' + Math.min(880, ny + 144) + ' L ' + (nx + 32) + ' ' + Math.min(880, ny + 100) + '" fill="none" stroke="#0A7AFF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>';
-        sig = 'scroll(x: ' + nx + ', y: ' + ny + ', direction: "down", amount: 5, intent: "' + (isZh ? '向下滚动页面' : 'Scroll document') + '")';
+        sig = 'scroll(x: ' + nx + ', y: ' + ny + ', direction: "down", magnitude_in_pixels: 300, intent: "' + (isZh ? '向下滚动页面' : 'Scroll document') + '")';
         break;
 
       case 'drag_and_drop': {
@@ -1461,7 +1483,7 @@
           '<circle cx="' + sx + '" cy="' + sy + '" r="18" fill="#0A7AFF"/>' +
           '<path d="M ' + sx + ' ' + sy + ' L ' + nx + ' ' + ny + '" stroke="#0A7AFF" stroke-width="8" stroke-dasharray="18 12" stroke-linecap="round"/>' +
           '<circle cx="' + nx + '" cy="' + ny + '" r="24" fill="rgba(10,122,255,0.2)" stroke="#0A7AFF" stroke-width="6"/>';
-        sig = 'drag_and_drop(x: ' + sx + ', y: ' + sy + ', destination_x: ' + nx + ', destination_y: ' + ny + ', intent: "' + (isZh ? '拖拽卡片位置' : 'Move card') + '")';
+        sig = 'drag_and_drop(start_x: ' + sx + ', start_y: ' + sy + ', end_x: ' + nx + ', end_y: ' + ny + ', intent: "' + (isZh ? '拖拽卡片位置' : 'Move card') + '")';
         break;
       }
 
@@ -1504,7 +1526,8 @@
      ======================================================================== */
   var INSTALL_CMDS = {
     run: 'git clone https://github.com/qkunio/OpenSkyDive.git && cd OpenSkyDive && ./scripts/build-app.sh --run',
-    build: 'git clone https://github.com/qkunio/OpenSkyDive.git && cd OpenSkyDive && ./scripts/build-app.sh'
+    build: 'git clone https://github.com/qkunio/OpenSkyDive.git && cd OpenSkyDive && ./scripts/build-app.sh',
+    signed: './scripts/build-app.sh --sign "OpenSkyDive Dev" --run'
   };
 
   var installTabs = Array.prototype.slice.call(document.querySelectorAll('.install-tab'));

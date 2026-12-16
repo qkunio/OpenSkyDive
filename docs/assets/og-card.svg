@@ -1,49 +1,91 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" fill="none">
   <defs>
     <linearGradient id="og-sky" x1="0" y1="0" x2="1200" y2="630" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F2F9FF"/>
-      <stop offset="55%" stop-color="#E4F2FF"/>
-      <stop offset="100%" stop-color="#D1EAFF"/>
+      <stop offset="0%" stop-color="#F6FAFF"/>
+      <stop offset="55%" stop-color="#E8F3FF"/>
+      <stop offset="100%" stop-color="#D6E9FC"/>
     </linearGradient>
     <radialGradient id="og-glow" cx="920" cy="240" r="460" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#7CE8FF" stop-opacity="0.45"/>
-      <stop offset="100%" stop-color="#7CE8FF" stop-opacity="0"/>
+      <stop offset="0%" stop-color="#5AD8FF" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#3F5CFF" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="og-cloud" cx="42" cy="36" r="44" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#B8F6FF"/>
-      <stop offset="32%" stop-color="#6FE0FF"/>
-      <stop offset="70%" stop-color="#2FA4FF"/>
-      <stop offset="100%" stop-color="#2458F6"/>
+
+    <!-- Luminous cyan-to-cobalt watercolor core for the 6-puff organic Skydive Cloud-Orb -->
+    <radialGradient id="og-cloud-core" cx="560" cy="400" r="460" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8DF0FF"/>
+      <stop offset="32%" stop-color="#5AD8FF"/>
+      <stop offset="68%" stop-color="#389BFF"/>
+      <stop offset="100%" stop-color="#3F5CFF"/>
     </radialGradient>
-    <linearGradient id="og-bar" x1="0" y1="0" x2="480" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#89E2FF" stop-opacity="0.88"/>
-      <stop offset="100%" stop-color="#58C4FF" stop-opacity="0.82"/>
+    <radialGradient id="og-cloud-cyan" cx="615" cy="360" r="275" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C9F3FF" stop-opacity="0.88"/>
+      <stop offset="55%" stop-color="#5AD8FF" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#5AD8FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="og-cloud-indigo" cx="495" cy="695" r="265" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3F5CFF" stop-opacity="0.72"/>
+      <stop offset="55%" stop-color="#527CCA" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#527CCA" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="og-ptr-dart" x1="385" y1="372" x2="558" y2="668" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0D4C73"/>
+      <stop offset="56%" stop-color="#08245E"/>
+      <stop offset="100%" stop-color="#060A52"/>
     </linearGradient>
+
+    <linearGradient id="og-bar" x1="0" y1="0" x2="490" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A8E8FF" stop-opacity="0.88"/>
+      <stop offset="55%" stop-color="#76D0FF" stop-opacity="0.84"/>
+      <stop offset="100%" stop-color="#7A9DFF" stop-opacity="0.80"/>
+    </linearGradient>
+
     <filter id="og-shadow" x="-20%" y="-20%" width="140%" height="160%">
-      <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#1D5BD6" flood-opacity="0.22"/>
+      <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#1D5BD6" flood-opacity="0.20"/>
     </filter>
+    <filter id="og-pearl-rim" x="40" y="40" width="944" height="944" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="20"/>
+    </filter>
+
+    <!-- Verified 6-puff organic asymmetric Skydive Cloud silhouette (809x809 centered at 511.5, 512.5) -->
+    <path id="og-cloud-6puff" d="M 603.735230 168.269149 C 672.363228 149.957148 748.612213 167.718147 802.444214 221.551147 C 856.279213 275.387146 874.038258 351.640144 855.726258 420.262146 C 905.904228 470.543049 928.643240 545.455070 908.939240 618.997070 C 889.237240 692.535072 832.083229 746.043070 763.494232 764.497070 C 745.042385 833.084160 691.538338 890.238155 617.996338 909.940155 C 544.460335 929.644155 469.542359 906.897155 419.266358 856.729156 C 350.638207 875.041126 274.389210 857.280098 220.555210 803.449096 C 166.722210 749.613098 148.959221 673.358146 167.272221 604.736145 C 117.097176 554.459114 94.357271 479.549080 114.060171 406.007080 C 133.763170 332.469078 190.920181 278.961080 259.506180 260.507080 C 277.959179 191.922111 331.461174 134.765120 405.005173 115.062121 C 478.547173 95.354721 553.457169 118.099125 603.735230 168.269149 Z"/>
+    <clipPath id="og-cloud-clip">
+      <use href="#og-cloud-6puff"/>
+    </clipPath>
+
+    <!-- Reusable 6-puff pearlescent Cloud-Orb + 11-o'clock rounded pointer dart -->
+    <g id="og-orb-mark">
+      <use href="#og-cloud-6puff" fill="url(#og-cloud-core)"/>
+      <g clip-path="url(#og-cloud-clip)">
+        <circle cx="615" cy="360" r="285" fill="url(#og-cloud-cyan)"/>
+        <circle cx="495" cy="695" r="275" fill="url(#og-cloud-indigo)"/>
+        <use href="#og-cloud-6puff" fill="none" stroke="#FFFFFF" stroke-opacity="0.94" stroke-width="110" filter="url(#og-pearl-rim)"/>
+        <use href="#og-cloud-6puff" fill="none" stroke="#F4FAFF" stroke-opacity="0.90" stroke-width="22"/>
+      </g>
+      <use href="#og-cloud-6puff" fill="none" stroke="#92AFD6" stroke-opacity="0.82" stroke-width="10"/>
+      <path d="M 376.9266 449.1719 A 61.7136 61.7136 0 0 1 456.2294 372.9819 L 628.8486 432.9067 A 61.7136 61.7136 0 0 1 628.9554 549.4705 L 581.6157 566.0018 Q 568.2635 570.6644 564.6983 584.3506 L 552.0582 632.8744 A 61.7136 61.7136 0 0 1 433.2738 635.2071 Z" fill="url(#og-ptr-dart)"/>
+    </g>
   </defs>
 
   <rect width="1200" height="630" fill="url(#og-sky)"/>
   <rect width="1200" height="630" fill="url(#og-glow)"/>
-  <rect x="28" y="28" width="1144" height="574" rx="28" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="2"/>
+  <rect x="28" y="28" width="1144" height="574" rx="28" stroke="#FFFFFF" stroke-opacity="0.88" stroke-width="2"/>
 
-  <!-- Brand Lockup with 7-lobe Cloud-Orb -->
-  <g transform="translate(88 86) scale(1.15)" filter="url(#og-shadow)">
-    <path d="M 50.00 5.50 C 62.38 5.50 62.93 14.61 66.27 16.21 C 69.61 17.82 77.07 12.57 84.79 22.25 C 92.51 31.94 85.74 38.05 86.56 41.66 C 87.38 45.27 96.14 47.83 93.38 59.90 C 90.63 71.97 81.63 70.49 79.32 73.38 C 77.01 76.28 80.46 84.72 69.31 90.09 C 58.15 95.47 53.70 87.50 50.00 87.50 C 46.30 87.50 41.85 95.47 30.69 90.09 C 19.54 84.72 22.99 76.28 20.68 73.38 C 18.37 70.49 9.37 71.97 6.62 59.90 C 3.86 47.83 12.62 45.27 13.44 41.66 C 14.26 38.05 7.49 31.94 15.21 22.25 C 22.93 12.57 30.39 17.82 33.73 16.21 C 37.07 14.61 37.62 5.50 50.00 5.50 Z" fill="url(#og-cloud)" stroke="#FFFFFF" stroke-width="2.2"/>
-    <path d="M 41 36 C 41 33.5 44 32 46.4 33.4 L 64 43.8 C 66.4 45.2 66.4 48.6 64 50 L 46.4 60.4 C 44 61.8 41 60.3 41 57.8 Z" transform="rotate(-14 51 47) translate(0 2)" fill="#0B1F44"/>
+  <!-- Brand Lockup with authentic 6-puff pearlescent Cloud-Orb -->
+  <g filter="url(#og-shadow)">
+    <g transform="translate(144 134) scale(0.132) translate(-511.5 -512.5)">
+      <use href="#og-orb-mark"/>
+    </g>
   </g>
 
-  <text x="224" y="150" fill="#0B172A" font-family="Plus Jakarta Sans, PingFang SC, Hiragino Sans GB, Noto Sans SC, sans-serif" font-size="60" font-weight="700" letter-spacing="-1.5">OpenSkyDive</text>
+  <text x="224" y="152" fill="#0B172A" font-family="Plus Jakarta Sans, PingFang SC, Hiragino Sans GB, Noto Sans SC, sans-serif" font-size="60" font-weight="700" letter-spacing="-1.5">OpenSkyDive</text>
   <text x="92" y="248" fill="#0B172A" font-family="Plus Jakarta Sans, PingFang SC, Hiragino Sans GB, Noto Sans SC, sans-serif" font-size="38" font-weight="700" letter-spacing="-0.8">Use your Mac at the speed of thought.</text>
-  <text x="92" y="298" fill="#435773" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Plus Jakarta Sans, sans-serif" font-size="24" font-weight="500">看屏、开口，实时操控你的 Mac · Gemini 4 Live macOS Companion</text>
+  <text x="92" y="298" fill="#435773" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Plus Jakarta Sans, sans-serif" font-size="24" font-weight="500">Full-Duplex Gemini 4 Live · Native macOS Liquid Glass Companion</text>
 
-  <!-- Authentic Sky-Blue Talk or type HUD bar -->
+  <!-- Authentic Liquid Glass Talk or type HUD bar -->
   <g transform="translate(92 366)" filter="url(#og-shadow)">
-    <rect width="490" height="68" rx="34" fill="url(#og-bar)" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="2"/>
-    <g transform="translate(18 14) scale(0.4)">
-      <path d="M 50.00 5.50 C 62.38 5.50 62.93 14.61 66.27 16.21 C 69.61 17.82 77.07 12.57 84.79 22.25 C 92.51 31.94 85.74 38.05 86.56 41.66 C 87.38 45.27 96.14 47.83 93.38 59.90 C 90.63 71.97 81.63 70.49 79.32 73.38 C 77.01 76.28 80.46 84.72 69.31 90.09 C 58.15 95.47 53.70 87.50 50.00 87.50 C 46.30 87.50 41.85 95.47 30.69 90.09 C 19.54 84.72 22.99 76.28 20.68 73.38 C 18.37 70.49 9.37 71.97 6.62 59.90 C 3.86 47.83 12.62 45.27 13.44 41.66 C 14.26 38.05 7.49 31.94 15.21 22.25 C 22.93 12.57 30.39 17.82 33.73 16.21 C 37.07 14.61 37.62 5.50 50.00 5.50 Z" fill="url(#og-cloud)" stroke="#FFFFFF" stroke-width="3"/>
-      <path d="M 41 36 C 41 33.5 44 32 46.4 33.4 L 64 43.8 C 66.4 45.2 66.4 48.6 64 50 L 46.4 60.4 C 44 61.8 41 60.3 41 57.8 Z" transform="rotate(-14 51 47) translate(0 2)" fill="#0B1F44"/>
+    <rect width="490" height="68" rx="34" fill="url(#og-bar)" stroke="#FFFFFF" stroke-opacity="0.92" stroke-width="2"/>
+    <g transform="translate(38 34) scale(0.052) translate(-511.5 -512.5)">
+      <use href="#og-orb-mark"/>
     </g>
     <text x="74" y="42" fill="#0B2244" font-family="Plus Jakarta Sans, PingFang SC, sans-serif" font-size="21" font-weight="500">Talk or type · 说话或输入</text>
     <rect x="314" y="21" width="2.5" height="26" rx="1.2" fill="#0A7AFF"/>
@@ -57,21 +99,21 @@
     <rect x="445" y="27" width="14" height="14" rx="3" fill="#FFFFFF"/>
   </g>
 
-  <!-- Floating White Skydive Card + Tab Popover on Right -->
+  <!-- Floating System-Adaptive Frosted Glass Card + Tab Popover on Right -->
   <g transform="translate(676 326)" filter="url(#og-shadow)">
-    <rect width="430" height="114" rx="22" fill="#FFFFFF" fill-opacity="0.96"/>
-    <text x="26" y="48" fill="#0B172A" font-family="Plus Jakarta Sans, PingFang SC, sans-serif" font-size="21" font-weight="600">1. Quick Selection (W)</text>
-    <text x="26" y="82" fill="#435773" font-family="PingFang SC, Plus Jakarta Sans, sans-serif" font-size="18" font-weight="500">Live floating guides &amp; 实时屏幕标注</text>
-    <circle cx="338" cy="76" r="6" fill="#0B172A"/>
+    <rect width="430" height="114" rx="22" fill="#FFFFFF" fill-opacity="0.95" stroke="#FFFFFF" stroke-width="1.5"/>
+    <text x="26" y="48" fill="#111318" font-family="Plus Jakarta Sans, PingFang SC, sans-serif" font-size="21" font-weight="600">1. Quick Selection (W)</text>
+    <text x="26" y="82" fill="#435773" font-family="PingFang SC, Plus Jakarta Sans, sans-serif" font-size="18" font-weight="500">Adaptive glass guides · 实时屏幕标注</text>
+    <circle cx="380" cy="76" r="5.5" fill="#111318"/>
   </g>
 
-  <!-- Dark Contextual Tab Popover -->
+  <!-- Contextual Tab Confirmation Popover -->
   <g transform="translate(744 476)" filter="url(#og-shadow)">
-    <rect width="308" height="54" rx="14" fill="#1A1B1E"/>
+    <rect width="318" height="54" rx="14" fill="#1A1B1E"/>
     <circle cx="30" cy="27" r="11" fill="#FFFFFF"/>
     <path d="M 25 27 L 28.5 30.5 L 35 23.5" stroke="#1A1B1E" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
     <text x="52" y="34" fill="#FFFFFF" font-family="Plus Jakarta Sans, PingFang SC, sans-serif" font-size="18" font-weight="600">Tab to send · 按 Tab 确认</text>
   </g>
 
-  <text x="92" y="534" fill="#435773" font-family="JetBrains Mono, PingFang SC, sans-serif" font-size="18" font-weight="500">⌃Space · ⌘D · Tab · Esc ×2 · macOS 15+ · Gemini 4 Live</text>
+  <text x="92" y="534" fill="#435773" font-family="JetBrains Mono, PingFang SC, sans-serif" font-size="18" font-weight="500">⌃Space · ⌃⇧D / ⌘D · Tab · Esc ×2 · macOS 15+ · Gemini 4 Live</text>
 </svg>
