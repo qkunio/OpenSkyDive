@@ -2,9 +2,9 @@ import AppKit
 import OpenSkyDiveCore
 import SwiftUI
 
-/// Standard active macOS Window (`520×620pt`) for OpenSkyDive Settings (`⌘,` / `•••` / Menu Bar / Dock).
-/// Using a real standard `NSWindow` under `NSApplication.ActivationPolicy.regular` guarantees every native
-/// macOS Toggle switch renders vibrant active system blue (never inactive gray!).
+/// Resizable native macOS Settings Window (`540×680pt`, min `500×560pt`) for OpenSkyDive (`⌘,` / `•••` / Menu Bar / Dock).
+/// Uses a standard active `NSWindow` under `NSApplication.ActivationPolicy.regular` so native macOS controls,
+/// shortcut recorders, and focus rings render cleanly in both Light and Dark appearances.
 @MainActor
 public final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
@@ -22,14 +22,17 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
 
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 640),
-            styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 680),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         win.title = L10n.t("OpenSkyDive 设置", "OpenSkyDive Settings")
         win.titleVisibility = .visible
         win.titlebarAppearsTransparent = false
+        win.toolbarStyle = .unified
+        win.minSize = NSSize(width: 500, height: 560)
+        win.maxSize = NSSize(width: 820, height: 1200)
         win.isReleasedWhenClosed = false
         win.backgroundColor = NSColor.windowBackgroundColor
         win.delegate = self
