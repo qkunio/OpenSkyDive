@@ -30,7 +30,7 @@ public struct HandDrawnCircleShape: Shape {
     }
 }
 
-/// Clean vector pointer arrow matching `v1_ps_05.png` (supports both gentle curved leader lines and crisp straight arrows).
+/// Clean vector pointer arrow matching OpenAI Skydive tutorials (supports both gentle curved leader lines and crisp straight arrows).
 public struct SkydivePointerArrowShape: Shape {
     public let from: CGPoint
     public let to: CGPoint
@@ -68,7 +68,7 @@ public struct SkydivePointerArrowShape: Shape {
             path.addLine(to: to)
         }
 
-        // Open crisp V-shaped arrowhead aligned to end tangent (exact v1_ps_05 look)
+        // Open crisp V-shaped arrowhead aligned to end tangent
         let tx = to.x - ctrl.x
         let ty = to.y - ctrl.y
         let angle = atan2(ty, tx)
@@ -206,19 +206,343 @@ public struct FreehandSketchShape: Shape {
     }
 }
 
-/// Downward-pointing triangle caret used at the bottom of Skydive's contextual dark safety confirmation popover.
-public struct DownwardCaretShape: Shape {
-    public init() {}
+// MARK: - Directional Popover Caret (Supports Above-Target & Flipped Below-Target)
+
+/// Adaptive directional triangle caret for contextual popovers (`SafetyConfirmView`).
+/// - `.bottom`: downward-pointing caret (popover presented above target button).
+/// - `.top`: upward-pointing caret (popover flipped below target button near top of display).
+public struct PopoverCaretShape: Shape {
+    public let edge: VerticalEdge
+
+    public init(edge: VerticalEdge = .bottom) {
+        self.edge = edge
+    }
 
     public func path(in rect: CGRect) -> Path {
         var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        switch edge {
+        case .bottom:
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        case .top:
+            path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        }
         path.closeSubpath()
         return path
     }
 }
+
+/// Backward-compatible downward-pointing triangle caret used at the bottom of Skydive's dark safety confirmation popover.
+public struct DownwardCaretShape: Shape {
+    public init() {}
+
+    public func path(in rect: CGRect) -> Path {
+        PopoverCaretShape(edge: .bottom).path(in: rect)
+    }
+}
+
+// MARK: - Timed Safety Review Countdown Badge
+
+/// Smooth circular countdown progress ring around Skydive's crisp white checkmark circle badge
+/// for timed safety reviews (`confirm MILLISECONDS X,Y`).
+public struct ReviewCountdownBadge: View {
+    /// Remaining countdown fraction in `0...1`, or `nil` when review has no fixed timer.
+    public let progress: Double?
+    /// Highlights with a subtle pulsing cyan outer aura when voice approval ("yes / go ahead") is armed.
+    public let isVoiceArmed: Bool
+    public let badgeSize: CGFloat
+    public let checkmarkColor: Color
+
+    @State private var voicePulse: Bool = false
+
+    public init(
+        progress: Double? = nil,
+        isVoiceArmed: Bool = false,
+        badgeSize: CGFloat = 22,
+        checkmarkColor: Color = DesignTokens.Colors.safetyPopoverBg
+    ) {
+        self.progress = progress.map { min(max($0, 0), 1) }
+        self.isVoiceArmed = isVoiceArmed
+        self.badgeSize = badgeSize
+        self.checkmarkColor = checkmarkColor
+    }
+
+    public var body: some View {
+        let ringSize = badgeSize + 6
+        ZStack {
+            if isVoiceArmed {
+                Circle()
+                    .stroke(DesignTokens.Colors.orbCyanCore.opacity(voicePulse ? 0.14 : 0.48), lineWidth: 1.5)
+                    .frame(width: ringSize + (voicePulse ? 5 : 1), height: ringSize + (voicePulse ? 5 : 1))
+                    .onAppear {
+                        withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
+                            voicePulse = true
+                        }
+                    }
+                    .onDisappear {
+                        voicePulse = false
+                    }
+            }
+
+            if let progress {
+                Circle()
+                    .stroke(Color.white.opacity(0.20), lineWidth: 2.0)
+                    .frame(width: ringSize, height: ringSize)
+
+                Circle()
+                    .trim(from: 0, to: CGFloat(progress))
+                    .stroke(
+                        LinearGradient(
+                            colors: [DesignTokens.Colors.orbCyanCore, Color.white],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        style: StrokeStyle(lineWidth: 2.2, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: ringSize, height: ringSize)
+                    .animation(.linear(duration: 0.08), value: progress)
+            }
+
+            CheckmarkBadge(size: badgeSize, fillColor: .white, checkmarkColor: checkmarkColor)
+        }
+        .frame(width: ringSize + 4, height: ringSize + 4)
+    }
+}
+
+/// Crisp circular checkmark badge usable in safety popovers and completed checklist steps.
+public struct CheckmarkBadge: View {
+    public let size: CGFloat
+    public let fillColor: Color
+    public let checkmarkColor: Color
+
+    public init(
+        size: CGFloat = 20,
+        fillColor: Color = .white,
+        checkmarkColor: Color = DesignTokens.Colors.safetyPopoverBg
+    ) {
+        self.size = size
+        self.fillColor = fillColor
+        self.checkmarkColor = checkmarkColor
+    }
+
+    public var body: some View {
+        ZStack {
+            Circle()
+                .fill(fillColor)
+                .frame(width: size, height: size)
+            Image(systemName: "checkmark")
+                .font(.system(size: max(9, size * 0.52), weight: .black))
+                .foregroundStyle(checkmarkColor)
+        }
+    }
+}
+
+// MARK: - OpenAI Skydive Dedicated Virtual Pointer & Crisp Blue Click Ring
+
+/// Crisp expanding blue click ring (`#216EE9` light / `#83C7FF` dark, `0.24s` ease-out)
+/// verified from OpenAI Skydive's official `click-ring` interaction spec.
+public struct SkydiveClickRingView: View {
+    public let maxDiameter: CGFloat
+    public let tint: Color
+
+    @State private var expanded: Bool = false
+
+    public init(
+        maxDiameter: CGFloat = 34,
+        tint: Color = DesignTokens.Colors.clickRing
+    ) {
+        self.maxDiameter = maxDiameter
+        self.tint = tint
+    }
+
+    public var body: some View {
+        Circle()
+            .stroke(
+                tint.opacity(expanded ? 0.0 : 0.88),
+                lineWidth: expanded ? 1.0 : 2.2
+            )
+            .frame(width: expanded ? maxDiameter : 10, height: expanded ? maxDiameter : 10)
+            .onAppear {
+                withAnimation(.easeOut(duration: 0.24)) {
+                    expanded = true
+                }
+            }
+            .allowsHitTesting(false)
+    }
+}
+
+/// Alias matching clean ripple naming for Wave-2 callers.
+public typealias PulsingClickRipple = SkydiveClickRingView
+
+/// OpenAI Skydive's dedicated virtual pointer dart (`#171819` fill + crisp `1.8pt` white stroke + soft drop shadow)
+/// used when operating in parked-pointer mode so user and agent never fight over one macOS cursor.
+/// - Position this view at the target screen point `(x, y)` (with `alignTipToPosition: true`, its top-left rounded tip
+///   lands directly on `(x, y)`).
+/// - Increment `clickToken` on every click action to fire the expanding blue click ring + tactile press scale.
+public struct SkydiveVirtualCursorView: View {
+    public let size: CGSize
+    public let clickToken: Int
+    public let alignTipToPosition: Bool
+
+    @State private var isPressing: Bool = false
+    @State private var ringBurstID: Int = 0
+    @State private var showClickRing: Bool = false
+    @State private var pressTask: Task<Void, Never>?
+
+    public init(
+        size: CGSize = CGSize(width: 20, height: 22),
+        clickToken: Int = 0,
+        alignTipToPosition: Bool = true
+    ) {
+        self.size = size
+        self.clickToken = clickToken
+        self.alignTipToPosition = alignTipToPosition
+    }
+
+    private var tipOffset: CGSize {
+        guard alignTipToPosition else { return .zero }
+        // Tip sits near upper-left (~18% x, ~15% y) of the tight pointer bounding box,
+        // so shifting the glyph slightly down-right puts the hotspot squarely at (0, 0).
+        return CGSize(width: size.width * 0.34, height: size.height * 0.36)
+    }
+
+    public var body: some View {
+        ZStack {
+            if showClickRing {
+                SkydiveClickRingView()
+                    .id(ringBurstID)
+            }
+
+            ZStack {
+                // Crisp outer white outline stroke (rendered behind dark core so interior stays razor sharp)
+                CloudOrbPointerShape(normalizedToCloudBounds: false)
+                    .stroke(
+                        Color.white,
+                        style: StrokeStyle(lineWidth: 3.6, lineCap: .round, lineJoin: .round)
+                    )
+
+                // Deep charcoal Skydive dart core (`#171819`)
+                CloudOrbPointerShape(normalizedToCloudBounds: false)
+                    .fill(Color(red: 23.0 / 255.0, green: 24.0 / 255.0, blue: 25.0 / 255.0))
+            }
+            .frame(width: size.width, height: size.height)
+            .shadow(color: Color(red: 24.0 / 255.0, green: 33.0 / 255.0, blue: 54.0 / 255.0).opacity(0.36), radius: 3.0, x: 0, y: 1.8)
+            .scaleEffect(isPressing ? 0.88 : 1.0, anchor: .topLeading)
+            .offset(tipOffset)
+        }
+        .onChange(of: clickToken) { _, newValue in
+            triggerClickFeedback(token: newValue)
+        }
+        .onDisappear {
+            pressTask?.cancel()
+            pressTask = nil
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func triggerClickFeedback(token: Int) {
+        pressTask?.cancel()
+        ringBurstID = token
+        showClickRing = true
+        withAnimation(.easeOut(duration: 0.07)) {
+            isPressing = true
+        }
+        pressTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 90_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(DesignTokens.Motion.springSnappy) {
+                isPressing = false
+            }
+            try? await Task.sleep(nanoseconds: 210_000_000)
+            guard !Task.isCancelled else { return }
+            showClickRing = false
+        }
+    }
+}
+
+// MARK: - Inline Streaming Cursor Dot & Live Vision Indicator
+
+/// Signature trailing solid circular streaming dot (`●`) for floating Skydive cards & live captions.
+public struct StreamingCursorDot: View {
+    public let size: CGFloat
+    public let color: Color
+
+    @State private var pulsing: Bool = false
+
+    public init(size: CGFloat = 10, color: Color = DesignTokens.Colors.textPrimary) {
+        self.size = size
+        self.color = color
+    }
+
+    public var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: size, height: size)
+            .scaleEffect(pulsing ? 0.86 : 1.0)
+            .opacity(pulsing ? 0.72 : 1.0)
+            .onAppear {
+                withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
+                    pulsing = true
+                }
+            }
+            .onDisappear {
+                pulsing = false
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// Subtle 6pt pulsing cyan indicator dot signifying live ScreenCaptureKit screen streaming (`isScreenStreaming`).
+public struct VisionLiveIndicatorDot: View {
+    public let isActive: Bool
+    public let size: CGFloat
+
+    @State private var pulsing: Bool = false
+
+    public init(isActive: Bool = true, size: CGFloat = 6.5) {
+        self.isActive = isActive
+        self.size = size
+    }
+
+    public var body: some View {
+        ZStack {
+            if isActive {
+                Circle()
+                    .fill(DesignTokens.Colors.stateVisionLive.opacity(pulsing ? 0.0 : 0.42))
+                    .frame(width: pulsing ? size * 2.3 : size, height: pulsing ? size * 2.3 : size)
+            }
+            Circle()
+                .fill(isActive ? DesignTokens.Colors.stateVisionLive : DesignTokens.Colors.stateIdle.opacity(0.45))
+                .frame(width: size, height: size)
+        }
+        .frame(width: size * 2.3, height: size * 2.3)
+        .onAppear {
+            if isActive {
+                withAnimation(.easeOut(duration: 1.45).repeatForever(autoreverses: false)) {
+                    pulsing = true
+                }
+            }
+        }
+        .onChange(of: isActive) { _, active in
+            if active {
+                pulsing = false
+                withAnimation(.easeOut(duration: 1.45).repeatForever(autoreverses: false)) {
+                    pulsing = true
+                }
+            } else {
+                pulsing = false
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Resize Marquee & Subtle Deliberate Click Ripple
 
 /// Subtle dashed resize marquee flashed briefly when the user resizes a floating card ("make it way bigger").
 public struct DashedResizeMarqueeOverlay: View {
@@ -260,20 +584,11 @@ public struct DashedResizeMarqueeOverlay: View {
     }
 }
 
-/// Subtle whisper-light click ripple used ONLY in Deliberate action speed so learners can track clicks.
+/// Subtle whisper-light click ripple used in Deliberate action speed so learners can track clicks.
 public struct SubtleClickRippleView: View {
-    @State private var expanded: Bool = false
-
     public init() {}
 
     public var body: some View {
-        Circle()
-            .stroke(DesignTokens.Colors.stateSee.opacity(expanded ? 0 : 0.72), lineWidth: expanded ? 1.0 : 2.0)
-            .frame(width: expanded ? 36 : 8, height: expanded ? 36 : 8)
-            .onAppear {
-                withAnimation(.easeOut(duration: 0.22)) {
-                    expanded = true
-                }
-            }
+        SkydiveClickRingView(maxDiameter: 36, tint: DesignTokens.Colors.clickRing)
     }
 }

@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// MARK: - OpenAI Skydive Visual Design System & Optical Glass Tokens
+// MARK: - OpenAI Skydive Visual Design System & Liquid Glass Tokens
 
 public enum DesignTokens {
     public enum Colors {
@@ -19,55 +19,109 @@ public enum DesignTokens {
             })
         }
 
-        // Native macOS Window Surfaces & Text
+        // MARK: Native macOS Window Surfaces & Text
         public static let bgPage = adaptive(light: 0xF5F9FE, dark: 0x111419)
         public static let bgSurface = adaptive(light: 0xFFFFFF, dark: 0x1A1D24)
         public static let bgSubtle = adaptive(light: 0xEEF4FB, dark: 0x222630)
         public static let hairline = adaptive(light: 0x0B1626, dark: 0xFFFFFF, lightAlpha: 0.10, darkAlpha: 0.13)
         public static let specularRim = adaptive(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.78, darkAlpha: 0.16)
-        public static let textPrimary = adaptive(light: 0x0B1524, dark: 0xF5F8FC)
+        public static let textPrimary = adaptive(light: 0x111318, dark: 0xF4F5F8)
         public static let textSecondary = adaptive(light: 0x4E6078, dark: 0x99A7BA)
         public static let accentPrimary = adaptive(light: 0x0A66FF, dark: 0x3B82F6)
 
-        // Expanded `Talk or type` Bar (Sky-Blue liquid glass in Light / Charcoal frosted glass in Dark)
-        public static let hudSkyGlassTop = adaptive(light: 0x96E3FF, dark: 0x1E2128, lightAlpha: 0.78, darkAlpha: 0.86)
-        public static let hudSkyGlassBottom = adaptive(light: 0x69CBFF, dark: 0x16181E, lightAlpha: 0.72, darkAlpha: 0.88)
-        public static let hudSkyBorder = adaptive(light: 0x1C7CF7, dark: 0xFFFFFF, lightAlpha: 0.42, darkAlpha: 0.15)
-        public static let hudSkyText = adaptive(light: 0x08203E, dark: 0xF5F8FC)
-        public static let hudSkyPlaceholder = adaptive(light: 0x0D3566, dark: 0x9AA7B8, lightAlpha: 0.62, darkAlpha: 0.72)
+        // MARK: Idle Neutral Liquid Glass Bar (`Control computer`)
+        public static let idleBarGlassTop = adaptive(light: 0xA2B4BA, dark: 0x344650, lightAlpha: 0.42, darkAlpha: 0.46)
+        public static let idleBarGlassBottom = adaptive(light: 0xB7B8B9, dark: 0x46484F, lightAlpha: 0.36, darkAlpha: 0.50)
+        public static let idleBarTint = adaptive(light: 0xA8B5B9, dark: 0x3A454D, lightAlpha: 0.24, darkAlpha: 0.34)
+        public static let idleBarRimTop = adaptive(light: 0xEBFEFF, dark: 0xFFFFFF, lightAlpha: 0.94, darkAlpha: 0.28)
+        public static let idleBarRimMid = adaptive(light: 0x8C9194, dark: 0x8C9194, lightAlpha: 0.52, darkAlpha: 0.22)
+        public static let idleBarRimBottom = adaptive(light: 0xDEDEDD, dark: 0xFFFFFF, lightAlpha: 0.86, darkAlpha: 0.18)
+        public static let idleBarInnerSheen = adaptive(light: 0xF6FBFB, dark: 0xFFFFFF, lightAlpha: 0.48, darkAlpha: 0.12)
+        public static let idleBarFocusRing = adaptive(light: 0x3B82F6, dark: 0x60A5FA, lightAlpha: 0.78, darkAlpha: 0.72)
+        public static let idleBarText = adaptive(light: 0x111824, dark: 0xF5F8FC)
+        public static let idleBarPlaceholder = adaptive(light: 0x1D2838, dark: 0xE2E8F0, lightAlpha: 0.68, darkAlpha: 0.68)
 
-        // Compact Voice Pill & Dynamic Status Sub-Pill Frosted Glass
-        public static let pillGlassTint = adaptive(light: 0xFFFFFF, dark: 0x1B1D23, lightAlpha: 0.80, darkAlpha: 0.84)
-        public static let pillBorder = adaptive(light: 0x0B1626, dark: 0xFFFFFF, lightAlpha: 0.12, darkAlpha: 0.15)
+        // MARK: Active Voice Iridescent Sky-Blue Glass Bar (`Talk or type`)
+        public static let voiceBarGlassTop = adaptive(light: 0xA4C2D5, dark: 0x365675, lightAlpha: 0.54, darkAlpha: 0.56)
+        public static let voiceBarGlassMid = adaptive(light: 0x96AFCB, dark: 0x304F71, lightAlpha: 0.50, darkAlpha: 0.54)
+        public static let voiceBarGlassBottom = adaptive(light: 0xA7B4CF, dark: 0x484E7A, lightAlpha: 0.52, darkAlpha: 0.58)
+        public static let voiceBarTint = adaptive(light: 0x8DB8DC, dark: 0x365675, lightAlpha: 0.30, darkAlpha: 0.42)
+        public static let voiceBarLavenderGlint = adaptive(light: 0xACA7DF, dark: 0x7E76CC, lightAlpha: 0.43, darkAlpha: 0.28)
+        public static let voiceBarRimTop = adaptive(light: 0xCAE0F7, dark: 0xCAE0F7, lightAlpha: 0.92, darkAlpha: 0.36)
+        public static let voiceBarRimMid = adaptive(light: 0x788994, dark: 0x788994, lightAlpha: 0.44, darkAlpha: 0.24)
+        public static let voiceBarRimBottom = adaptive(light: 0xD4DEEE, dark: 0xA5B4CF, lightAlpha: 0.84, darkAlpha: 0.24)
+        public static let voiceBarInnerGlow = adaptive(light: 0xDCE7FF, dark: 0x93C5FD, lightAlpha: 0.52, darkAlpha: 0.22)
+        public static let voiceBarWaveform = Color(red: 250.0 / 255.0, green: 252.0 / 255.0, blue: 255.0 / 255.0).opacity(0.89)
 
-        // Contextual Safety Popover (Exact Skydive Dark Charcoal `#1A1B1E`)
+        // Backward-compatible aliases used by Wave-1 FloatingHUDView
+        public static let hudSkyGlassTop = voiceBarGlassTop
+        public static let hudSkyGlassBottom = voiceBarGlassBottom
+        public static let hudSkyBorder = adaptive(light: 0x99B6D5, dark: 0xCAE0F7, lightAlpha: 0.68, darkAlpha: 0.24)
+        public static let hudSkyText = adaptive(light: 0x0B1E38, dark: 0xF5F8FC)
+        public static let hudSkyPlaceholder = adaptive(light: 0x102B4E, dark: 0xDCE7FF, lightAlpha: 0.72, darkAlpha: 0.76)
+
+        // MARK: Compact Liquid Glass Status Pill (`Listening` / `Working` / `<Task>`)
+        public static let compactPillTint = adaptive(light: 0xFFFFFF, dark: 0x1C1E24, lightAlpha: 0.54, darkAlpha: 0.72)
+        public static let compactPillRim = adaptive(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.76, darkAlpha: 0.16)
+        public static let compactPillText = adaptive(light: 0x1A1B1E, dark: 0xF5F8FC)
+        public static let compactStopCircleFill = adaptive(light: 0x1A1B1E, dark: 0xFFFFFF)
+        public static let compactStopSquareFill = adaptive(light: 0xFFFFFF, dark: 0x1A1B1E)
+
+        // Backward-compatible aliases
+        public static let pillGlassTint = compactPillTint
+        public static let pillBorder = adaptive(light: 0x0B1626, dark: 0xFFFFFF, lightAlpha: 0.12, darkAlpha: 0.16)
+
+        // MARK: Frosted Glass Floating Cards (`glass annotations`)
+        public static let glassCardTint = adaptive(light: 0xFFFFFF, dark: 0x1A1C22, lightAlpha: 0.76, darkAlpha: 0.78)
+        public static let glassCardRim = adaptive(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.68, darkAlpha: 0.18)
+
+        // MARK: Contextual Safety Popover (Exact Skydive Dark Charcoal `#1A1B1E`)
         public static let safetyPopoverBg = Color(red: 26.0 / 255.0, green: 27.0 / 255.0, blue: 30.0 / 255.0)
         public static let safetyPopoverBorder = Color.white.opacity(0.14)
 
-        // Semantic Status Colors
+        // MARK: Semantic Full-Duplex & Action Status Colors
         public static let stateIdle = adaptive(light: 0x94A3B8, dark: 0x64748B)
         public static let stateSee = adaptive(light: 0x0EA5E9, dark: 0x38BDF8)
         public static let stateAnnotate = adaptive(light: 0x06B6D4, dark: 0x22D3EE)
         public static let stateAct = adaptive(light: 0x2563EB, dark: 0x4F83FF)
+        public static let stateSpeaking = adaptive(light: 0x3F5CFF, dark: 0x6B8BFF)
+        public static let stateMuted = adaptive(light: 0x8A98A8, dark: 0x6E7C8E)
+        public static let stateVisionLive = adaptive(light: 0x06B6D4, dark: 0x22D3EE)
         public static let stateReady = adaptive(light: 0x16A34A, dark: 0x34C759)
         public static let stateGreenCheck = Color(red: 52.0 / 255.0, green: 199.0 / 255.0, blue: 89.0 / 255.0)
         public static let stateWarn = adaptive(light: 0xD97706, dark: 0xF59E0B)
         public static let stateAbort = adaptive(light: 0xDC2626, dark: 0xEF4444)
+        public static let clickRing = adaptive(light: 0x216EE9, dark: 0x83C7FF)
 
-        // Shadows & Scrims
+        // MARK: Cloud-Orb Watercolor & Pointer Palette
+        public static let orbCyanCore = Color(red: 90.0 / 255.0, green: 216.0 / 255.0, blue: 255.0 / 255.0)       // #5AD8FF
+        public static let orbCyanFleck = Color(red: 201.0 / 255.0, green: 243.0 / 255.0, blue: 255.0 / 255.0)    // #C9F3FF
+        public static let orbIndigoCore = Color(red: 63.0 / 255.0, green: 92.0 / 255.0, blue: 255.0 / 255.0)     // #3F5CFF
+        public static let orbDeepFleck = Color(red: 82.0 / 255.0, green: 124.0 / 255.0, blue: 202.0 / 255.0)     // #527CCA
+        public static let orbOuterStroke = Color(red: 150.0 / 255.0, green: 170.0 / 255.0, blue: 185.0 / 255.0)   // #96AAB9
+        public static let orbPointerTop = Color(red: 13.0 / 255.0, green: 76.0 / 255.0, blue: 115.0 / 255.0)     // #0D4C73
+        public static let orbPointerBottom = Color(red: 6.0 / 255.0, green: 10.0 / 255.0, blue: 82.0 / 255.0)    // #060A52
+
+        // MARK: Shadows & Scrims
         public static let spotlightScrim = Color(red: 8.0 / 255.0, green: 16.0 / 255.0, blue: 28.0 / 255.0).opacity(0.36)
-        public static let hudShadow = Color(red: 6.0 / 255.0, green: 24.0 / 255.0, blue: 56.0 / 255.0).opacity(0.24)
-        public static let cardShadow = Color.black.opacity(0.20)
+        public static let hudShadow = Color(red: 49.0 / 255.0, green: 51.0 / 255.0, blue: 57.0 / 255.0).opacity(0.18)
+        public static let hudContactShadow = Color(red: 73.0 / 255.0, green: 82.0 / 255.0, blue: 90.0 / 255.0).opacity(0.08)
+        public static let cardShadow = Color.black.opacity(0.16)
     }
 
     public enum Geometry {
-        // Generous transparent shadow padding around floating NSPanels so drop shadows NEVER clip!
+        // Generous transparent shadow padding around floating NSPanels so drop shadows NEVER clip.
         public static let panelShadowPaddingH: CGFloat = 28
         public static let panelShadowPaddingV: CGFloat = 28
 
+        // Slim Skydive command bar proportions (Wave-2) + preserved Wave-1 constants
+        public static let idleBarWidth: CGFloat = 352
+        public static let voiceBarWidth: CGFloat = 368
+        public static let compactBarHeight: CGFloat = 44
+        public static let compactPillHeight: CGFloat = 32
         public static let expandedBarWidth: CGFloat = 432
         public static let expandedBarHeight: CGFloat = 50
-        public static let compactOrbSize: CGFloat = 44
+        public static let compactOrbSize: CGFloat = 46
         public static let screenEdgeMargin: CGFloat = 10
         public static let keycapCornerRadius: CGFloat = 6
         public static let cardCornerRadius: CGFloat = 18
@@ -78,186 +132,337 @@ public enum DesignTokens {
         public static let springSnappy = Animation.spring(response: 0.28, dampingFraction: 0.84)
         public static let springBouncy = Animation.spring(response: 0.34, dampingFraction: 0.72)
         public static let quickEaseOut = Animation.easeOut(duration: 0.18)
+
+        // Exact OpenAI Skydive verified motion curves
+        public static let skydiveMorphSpring = Animation.spring(response: 0.34, dampingFraction: 0.84)
+        public static let skydiveMorphCurve = Animation.timingCurve(0.4, 0.0, 0.2, 1.0, duration: 0.35)
+        public static let skydiveCrossfade = Animation.easeInOut(duration: 0.18)
+        public static let skydiveBargeInSnap = Animation.spring(response: 0.22, dampingFraction: 0.68)
+        public static let skydiveIconIn = Animation.timingCurve(0.4, 0.0, 0.2, 1.0, duration: 0.35)
+        public static let skydiveIconOut = Animation.timingCurve(0.4, 0.0, 0.2, 1.0, duration: 0.16)
     }
 }
 
-// MARK: - Properly Clipped NSVisualEffectView Bridge (Zero Gray Corner Slab Bleed!)
+// MARK: - Native macOS 26 Liquid Glass Surface (with Crisp macOS 15 Frosted Fallback)
 
-/// Native `NSVisualEffectView` subclass that applies BOTH CALayer corner clipping AND a pixel-accurate
-/// `maskImage` matching the exact rounded rectangle / capsule geometry on every layout pass.
-@MainActor
-public final class ClippedVisualEffectNSView: NSVisualEffectView {
-    public var clipCornerRadius: CGFloat = 0 {
-        didSet {
-            guard abs(clipCornerRadius - oldValue) > 0.1 else { return }
-            updateMaskAndLayer()
-        }
-    }
-
-    public var isCapsule: Bool = false {
-        didSet {
-            guard isCapsule != oldValue else { return }
-            updateMaskAndLayer()
-        }
-    }
-
-    private var lastMaskSize: CGSize = .zero
-    private var lastMaskRadius: CGFloat = -1
-
-    public override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.masksToBounds = true
-        layer?.cornerCurve = .continuous
-    }
-
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        wantsLayer = true
-        layer?.masksToBounds = true
-        layer?.cornerCurve = .continuous
-    }
-
-    public override func layout() {
-        super.layout()
-        updateMaskAndLayer()
-    }
-
-    public override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        updateMaskAndLayer()
-    }
-
-    public func updateMaskAndLayer() {
-        wantsLayer = true
-        let size = bounds.size
-        let effectiveRadius: CGFloat
-        if isCapsule {
-            effectiveRadius = min(size.width, size.height) / 2.0
-        } else {
-            effectiveRadius = min(clipCornerRadius, min(size.width, size.height) / 2.0)
-        }
-
-        layer?.cornerRadius = effectiveRadius
-        layer?.cornerCurve = .continuous
-        layer?.masksToBounds = true
-
-        guard size.width > 1, size.height > 1 else { return }
-        if abs(size.width - lastMaskSize.width) > 0.5
-            || abs(size.height - lastMaskSize.height) > 0.5
-            || abs(effectiveRadius - lastMaskRadius) > 0.25 {
-            lastMaskSize = size
-            lastMaskRadius = effectiveRadius
-            let shapeMask = CAShapeLayer()
-            shapeMask.path = CGPath(
-                roundedRect: CGRect(origin: .zero, size: size),
-                cornerWidth: effectiveRadius,
-                cornerHeight: effectiveRadius,
-                transform: nil
-            )
-            layer?.mask = shapeMask
-            maskImage = Self.makeRoundedMaskImage(size: size, cornerRadius: effectiveRadius)
-        }
-    }
-
-    private static func makeRoundedMaskImage(size: CGSize, cornerRadius: CGFloat) -> NSImage {
-        NSImage(size: size, flipped: false) { rect in
-            NSColor.clear.setFill()
-            rect.fill()
-            let insetRect = rect.insetBy(dx: 0.5, dy: 0.5)
-            let clampedR = min(cornerRadius, min(insetRect.width, insetRect.height) / 2.0)
-            let path = NSBezierPath(
-                roundedRect: insetRect,
-                xRadius: clampedR,
-                yRadius: clampedR
-            )
-            NSColor.black.setFill()
-            path.fill()
-            return true
-        }
-    }
-}
-
-public struct VisualEffectBlur: NSViewRepresentable {
-    public var material: NSVisualEffectView.Material
-    public var blendingMode: NSVisualEffectView.BlendingMode
-    public var state: NSVisualEffectView.State
-    public var cornerRadius: CGFloat
-    public var isCapsule: Bool
+/// Applies native macOS 26 `.glassEffect(.regular.tint(...), in: shape)` when running on macOS 26+,
+/// falling back cleanly on macOS 15 to a translucent `.ultraThinMaterial` + subtle tint + specular rim.
+public struct SkydiveGlassSurface<S: InsettableShape>: ViewModifier {
+    public let shape: S
+    public let tint: Color
+    public let rimColor: Color
+    public let interactive: Bool
+    public let fallbackGradient: LinearGradient?
 
     public init(
-        material: NSVisualEffectView.Material = .hudWindow,
-        blendingMode: NSVisualEffectView.BlendingMode = .behindWindow,
-        state: NSVisualEffectView.State = .active,
-        cornerRadius: CGFloat = 0,
-        isCapsule: Bool = false
+        in shape: S,
+        tint: Color,
+        rimColor: Color = DesignTokens.Colors.specularRim,
+        interactive: Bool = false,
+        fallbackGradient: LinearGradient? = nil
     ) {
-        self.material = material
-        self.blendingMode = blendingMode
-        self.state = state
-        self.cornerRadius = cornerRadius
-        self.isCapsule = isCapsule
+        self.shape = shape
+        self.tint = tint
+        self.rimColor = rimColor
+        self.interactive = interactive
+        self.fallbackGradient = fallbackGradient
     }
 
-    public func makeNSView(context: Context) -> ClippedVisualEffectNSView {
-        let view = ClippedVisualEffectNSView()
-        view.material = material
-        view.blendingMode = blendingMode
-        view.state = state
-        view.isEmphasized = true
-        view.clipCornerRadius = cornerRadius
-        view.isCapsule = isCapsule
-        view.updateMaskAndLayer()
-        return view
-    }
-
-    public func updateNSView(_ nsView: ClippedVisualEffectNSView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
-        nsView.state = state
-        nsView.clipCornerRadius = cornerRadius
-        nsView.isCapsule = isCapsule
-        nsView.updateMaskAndLayer()
+    public func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content
+                .glassEffect(
+                    interactive ? .regular.tint(tint).interactive() : .regular.tint(tint),
+                    in: shape
+                )
+                .overlay(
+                    shape
+                        .strokeBorder(rimColor.opacity(0.42), lineWidth: 0.8)
+                        .allowsHitTesting(false)
+                )
+        } else {
+            content
+                .background(
+                    ZStack {
+                        shape.fill(.ultraThinMaterial)
+                        if let fallbackGradient {
+                            shape.fill(fallbackGradient)
+                        } else {
+                            shape.fill(tint)
+                        }
+                    }
+                )
+                .overlay(
+                    shape
+                        .inset(by: 0.75)
+                        .strokeBorder(rimColor, lineWidth: 1.0)
+                        .allowsHitTesting(false)
+                )
+        }
     }
 }
 
-// MARK: - Monochrome 7-Lobe Cloud-Orb Menu Bar Template Icon
+/// Applies Skydive's frosted glass surface to default white/dark floating cards (`glass annotations`),
+/// while preserving vivid translucent fills when the user explicitly requests custom colors (`green`, `red`, etc.).
+public struct SkydiveGlassCardSurface: ViewModifier {
+    public let cornerRadius: CGFloat
+    public let fillColor: Color
+    public let borderColor: Color
+    public let isCustomColor: Bool
+
+    public init(
+        cornerRadius: CGFloat = DesignTokens.Geometry.cardCornerRadius,
+        fillColor: Color,
+        borderColor: Color,
+        isCustomColor: Bool
+    ) {
+        self.cornerRadius = cornerRadius
+        self.fillColor = fillColor
+        self.borderColor = borderColor
+        self.isCustomColor = isCustomColor
+    }
+
+    public func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if isCustomColor {
+            content
+                .background(
+                    ZStack {
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(fillColor.opacity(0.92))
+                    }
+                )
+                .overlay(
+                    shape
+                        .strokeBorder(borderColor, lineWidth: 1.0)
+                        .allowsHitTesting(false)
+                )
+        } else {
+            content
+                .modifier(
+                    SkydiveGlassSurface(
+                        in: shape,
+                        tint: fillColor.opacity(0.74),
+                        rimColor: borderColor,
+                        interactive: false
+                    )
+                )
+        }
+    }
+}
+
+public extension View {
+    /// Applies native macOS 26 Liquid Glass with a crisp translucent macOS 15 fallback.
+    func skydiveGlassSurface<S: InsettableShape>(
+        in shape: S,
+        tint: Color,
+        rimColor: Color = DesignTokens.Colors.specularRim,
+        interactive: Bool = false,
+        fallbackGradient: LinearGradient? = nil
+    ) -> some View {
+        modifier(
+            SkydiveGlassSurface(
+                in: shape,
+                tint: tint,
+                rimColor: rimColor,
+                interactive: interactive,
+                fallbackGradient: fallbackGradient
+            )
+        )
+    }
+
+    /// Neutral frosted silver-slate Liquid Glass surface for OpenAI Skydive's Idle `Control computer` bar.
+    func skydiveIdleBarSurface(cornerRadius: CGFloat = 22, isFocused: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let fallback = LinearGradient(
+            colors: [DesignTokens.Colors.idleBarGlassTop, DesignTokens.Colors.idleBarGlassBottom],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        let rimGradient = LinearGradient(
+            colors: [
+                DesignTokens.Colors.idleBarRimTop,
+                DesignTokens.Colors.idleBarRimMid,
+                DesignTokens.Colors.idleBarRimBottom
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+
+        return modifier(
+            SkydiveGlassSurface(
+                in: shape,
+                tint: DesignTokens.Colors.idleBarTint,
+                rimColor: DesignTokens.Colors.idleBarRimTop,
+                interactive: true,
+                fallbackGradient: fallback
+            )
+        )
+        .overlay(
+            ZStack {
+                shape
+                    .inset(by: 1.2)
+                    .strokeBorder(DesignTokens.Colors.idleBarInnerSheen, lineWidth: 1.4)
+                    .blur(radius: 1.2)
+                shape
+                    .strokeBorder(rimGradient, lineWidth: 1.1)
+                if isFocused {
+                    shape
+                        .strokeBorder(DesignTokens.Colors.idleBarFocusRing, lineWidth: 1.8)
+                        .shadow(color: DesignTokens.Colors.idleBarFocusRing.opacity(0.35), radius: 5, x: 0, y: 0)
+                }
+            }
+            .allowsHitTesting(false)
+        )
+        .shadow(color: DesignTokens.Colors.hudContactShadow, radius: 2, x: 0, y: 1)
+        .shadow(color: DesignTokens.Colors.hudShadow, radius: 14, x: 0, y: 10)
+    }
+
+    /// Iridescent sky-blue / periwinkle Liquid Glass surface for OpenAI Skydive's active `Talk or type` voice bar.
+    func skydiveVoiceBarSurface(cornerRadius: CGFloat = 22) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let fallback = LinearGradient(
+            colors: [
+                DesignTokens.Colors.voiceBarGlassTop,
+                DesignTokens.Colors.voiceBarGlassMid,
+                DesignTokens.Colors.voiceBarGlassBottom
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        let rimGradient = LinearGradient(
+            colors: [
+                DesignTokens.Colors.voiceBarRimTop,
+                DesignTokens.Colors.voiceBarRimMid,
+                DesignTokens.Colors.voiceBarRimBottom
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+
+        return modifier(
+            SkydiveGlassSurface(
+                in: shape,
+                tint: DesignTokens.Colors.voiceBarTint,
+                rimColor: DesignTokens.Colors.voiceBarRimTop,
+                interactive: true,
+                fallbackGradient: fallback
+            )
+        )
+        .overlay(
+            ZStack {
+                // Soft bottom-right periwinkle / lavender glass glint matching OpenAI's `#blue-reflect`
+                shape
+                    .fill(
+                        RadialGradient(
+                            colors: [DesignTokens.Colors.voiceBarLavenderGlint, .clear],
+                            center: UnitPoint(x: 0.68, y: 0.94),
+                            startRadius: 2,
+                            endRadius: 210
+                        )
+                    )
+                shape
+                    .inset(by: 1.5)
+                    .strokeBorder(DesignTokens.Colors.voiceBarInnerGlow, lineWidth: 1.8)
+                    .blur(radius: 1.4)
+                shape
+                    .strokeBorder(rimGradient, lineWidth: 1.15)
+            }
+            .allowsHitTesting(false)
+        )
+        .shadow(color: DesignTokens.Colors.hudContactShadow, radius: 2, x: 0, y: 1)
+        .shadow(color: DesignTokens.Colors.hudShadow, radius: 14, x: 0, y: 10)
+    }
+
+    /// Frosted adaptive Liquid Glass capsule for Compact Voice HUD status pill (`Listening` / `Working` / `<Task>`).
+    func skydiveCompactPillSurface(cornerRadius: CGFloat = 16) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return modifier(
+            SkydiveGlassSurface(
+                in: shape,
+                tint: DesignTokens.Colors.compactPillTint,
+                rimColor: DesignTokens.Colors.compactPillRim,
+                interactive: true
+            )
+        )
+        .shadow(color: DesignTokens.Colors.hudContactShadow, radius: 2, x: 0, y: 1)
+        .shadow(color: DesignTokens.Colors.hudShadow, radius: 12, x: 0, y: 6)
+    }
+
+    /// Frosted glass surface for floating Skydive Text Cards & Checklists (`glass annotations`).
+    func glassCardSurface(
+        cornerRadius: CGFloat = DesignTokens.Geometry.cardCornerRadius,
+        fillColor: Color = DesignTokens.Colors.glassCardTint,
+        borderColor: Color = DesignTokens.Colors.glassCardRim,
+        isCustomColor: Bool = false
+    ) -> some View {
+        modifier(
+            SkydiveGlassCardSurface(
+                cornerRadius: cornerRadius,
+                fillColor: fillColor,
+                borderColor: borderColor,
+                isCustomColor: isCustomColor
+            )
+        )
+    }
+}
+
+// MARK: - Monochrome 6-Puff Cloud-Orb + 11 O'Clock Pointer Dart Menu Bar Template Icon
 
 @MainActor
 public enum MenuBarIconFactory {
     public static func makeTemplateImage(activeDotColor: NSColor? = nil) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: true) { _ in
-            let cx: CGFloat = 9.0
-            let cy: CGFloat = 9.0
-            let outerR: CGFloat = 7.4
-
-            // 7-lobe scalloped cloud silhouette
-            let cloud = NSBezierPath()
-            let steps = 84
-            for i in 0...steps {
-                let theta = -CGFloat.pi / 2 + (2 * CGFloat.pi * CGFloat(i)) / CGFloat(steps)
-                let phi = theta + CGFloat.pi / 2
-                let wave = 0.03 + 0.97 * (0.5 + 0.5 * cos(7.0 * phi))
-                let r = outerR * (0.81 + 0.19 * pow(wave, 0.62))
-                let pt = NSPoint(x: cx + r * cos(theta), y: cy + r * sin(theta))
-                if i == 0 {
-                    cloud.move(to: pt)
-                } else {
-                    cloud.line(to: pt)
-                }
+            // Map official 809x809 cloud bounding box [107..916, 108..917] into an inset 15.2x15.2pt square
+            let inset: CGFloat = 1.4
+            let targetSize: CGFloat = 18.0 - inset * 2.0
+            let scale = targetSize / 809.0
+            func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+                NSPoint(x: inset + (x - 107.0) * scale, y: inset + (y - 108.0) * scale)
             }
+
+            // 1. Exact 6-puff organic asymmetric cloud silhouette
+            let cloud = NSBezierPath()
+            cloud.move(to: pt(603.735, 168.269))
+            cloud.curve(to: pt(802.444, 221.551), controlPoint1: pt(672.363, 149.957), controlPoint2: pt(748.612, 167.718))
+            cloud.curve(to: pt(855.726, 420.262), controlPoint1: pt(856.279, 275.387), controlPoint2: pt(874.038, 351.640))
+            cloud.curve(to: pt(908.939, 618.997), controlPoint1: pt(905.904, 470.543), controlPoint2: pt(928.643, 545.455))
+            cloud.curve(to: pt(763.494, 764.497), controlPoint1: pt(889.237, 692.535), controlPoint2: pt(832.083, 746.043))
+            cloud.curve(to: pt(617.996, 909.940), controlPoint1: pt(745.042, 833.084), controlPoint2: pt(691.538, 890.238))
+            cloud.curve(to: pt(419.266, 856.729), controlPoint1: pt(544.460, 929.644), controlPoint2: pt(469.542, 906.897))
+            cloud.curve(to: pt(220.555, 803.449), controlPoint1: pt(350.638, 875.041), controlPoint2: pt(274.389, 857.280))
+            cloud.curve(to: pt(167.272, 604.736), controlPoint1: pt(166.722, 749.613), controlPoint2: pt(148.959, 673.358))
+            cloud.curve(to: pt(114.060, 406.007), controlPoint1: pt(117.097, 554.459), controlPoint2: pt(94.357, 479.549))
+            cloud.curve(to: pt(259.506, 260.507), controlPoint1: pt(133.763, 332.469), controlPoint2: pt(190.920, 278.961))
+            cloud.curve(to: pt(405.005, 115.062), controlPoint1: pt(277.959, 191.922), controlPoint2: pt(331.461, 134.765))
+            cloud.curve(to: pt(603.735, 168.269), controlPoint1: pt(478.547, 95.355), controlPoint2: pt(553.457, 118.099))
             cloud.close()
 
-            // Subtract centered rounded right-pointing pointer arrowhead using even-odd fill
-            let ptr = NSBezierPath()
-            ptr.move(to: NSPoint(x: 6.9, y: 6.3))
-            ptr.line(to: NSPoint(x: 7.7, y: 9.0))
-            ptr.line(to: NSPoint(x: 6.9, y: 11.7))
-            ptr.line(to: NSPoint(x: 12.1, y: 9.0))
-            ptr.close()
+            // 2. Subtract exact up-left (~11 o'clock) rounded macOS pointer dart using even-odd fill
+            let dart = NSBezierPath()
+            dart.move(to: pt(376.926, 449.171))
+            // Top-left rounded tip arc
+            dart.curve(to: pt(393.233, 386.781), controlPoint1: pt(370.200, 426.962), controlPoint2: pt(376.500, 402.858))
+            dart.curve(to: pt(456.225, 372.980), controlPoint1: pt(409.965, 370.704), controlPoint2: pt(434.302, 365.372))
+            dart.line(to: pt(628.845, 432.905))
+            // Right rounded wing arc
+            dart.curve(to: pt(670.324, 491.148), controlPoint1: pt(653.655, 441.516), controlPoint2: pt(670.298, 464.885))
+            dart.curve(to: pt(628.956, 549.470), controlPoint1: pt(670.349, 517.410), controlPoint2: pt(653.750, 540.812))
+            dart.line(to: pt(581.616, 566.002))
+            // Concave quadratic waist expressed as exact cubic Bezier
+            dart.curve(
+                to: pt(564.698, 584.351),
+                controlPoint1: pt(572.714, 569.110),
+                controlPoint2: pt(567.075, 575.226)
+            )
+            dart.line(to: pt(552.059, 632.874))
+            // Bottom rounded wing arc
+            dart.curve(to: pt(493.550, 679.020), controlPoint1: pt(545.091, 659.623), controlPoint2: pt(521.186, 678.477))
+            dart.curve(to: pt(433.274, 635.207), controlPoint1: pt(465.913, 679.562), controlPoint2: pt(441.286, 661.662))
+            dart.close()
 
-            cloud.append(ptr)
+            cloud.append(dart)
             cloud.windingRule = .evenOdd
             NSColor.labelColor.setFill()
             cloud.fill()
@@ -285,7 +490,7 @@ public enum SkydiveColorParser {
 
         switch clean {
         case "green", "emerald", "lime":
-            return Color(red: 52.0 / 255.0, green: 199.0 / 255.0, blue: 89.0 / 255.0) // Skydive v1_ps_08 bright green
+            return Color(red: 52.0 / 255.0, green: 199.0 / 255.0, blue: 89.0 / 255.0)
         case "red", "crimson", "rose":
             return Color(red: 239.0 / 255.0, green: 56.0 / 255.0, blue: 56.0 / 255.0)
         case "blue", "sky", "skyblue", "azure":
