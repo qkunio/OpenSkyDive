@@ -9,7 +9,8 @@ public enum NativeServiceBundle {
             computerUse: ComputerUseExecutor(),
             humanControl: HumanControlService(),
             permissions: PermissionService(),
-            cameraCapture: CameraCaptureService()
+            cameraCapture: CameraCaptureService(),
+            desktopContext: DesktopContextService()
         )
     }
 }

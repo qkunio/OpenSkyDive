@@ -69,12 +69,13 @@ struct CoordinateAndPrimitivesTests {
         #expect(mid == CGPoint(x: 720, y: 600))
     }
 
-    // MARK: - Canonical Gemini 4 Desktop CU + Skydive Overlay/Camera/HITL Catalog
+    // MARK: - Canonical Gemini 4 Desktop CU + Native macOS + Skydive Overlay/Camera/HITL Catalog
 
-    @Test("Catalog defines all 16 live Desktop CU + 8 Skydive Overlays + 2 Camera + 2 HITL = 28 NON_BLOCKING declarations")
+    @Test("Catalog defines 16 Desktop CU + 6 Native macOS + 8 Skydive Overlays + 2 Camera + 2 HITL = 34 NON_BLOCKING declarations")
     func catalogDeclarationsCompleteAndValid() throws {
         let liveDecls = GeminiToolCatalog.desktopComputerUseDeclarations(includeTakeScreenshot: false)
         let fullDecls = GeminiToolCatalog.desktopComputerUseDeclarations(includeTakeScreenshot: true)
+        let nativeMacDecls = GeminiToolCatalog.nativeMacDeclarations()
         let overlayDecls = GeminiToolCatalog.skydiveOverlayDeclarations()
         let cameraDecls = GeminiToolCatalog.cameraDeclarations()
         let legacyGuideDecls = GeminiToolCatalog.guideAnnotationDeclarations()
@@ -84,6 +85,14 @@ struct CoordinateAndPrimitivesTests {
             "click", "double_click", "triple_click", "middle_click", "right_click",
             "mouse_down", "mouse_up", "move", "type", "drag_and_drop", "wait",
             "press_key", "key_down", "key_up", "hotkey", "scroll"
+        ]
+        let expectedNativeMacNames: Set<String> = [
+            "open_application",
+            "get_active_window_context",
+            "clipboard_get",
+            "clipboard_set",
+            "run_applescript",
+            "run_shortcut"
         ]
         let expectedOverlayNames: Set<String> = [
             "overlay_text_card",
@@ -111,6 +120,9 @@ struct CoordinateAndPrimitivesTests {
         #expect(fullDecls.count == 17)
         #expect(fullDecls.contains(where: { $0.name == "take_screenshot" }))
 
+        #expect(nativeMacDecls.count == 6)
+        #expect(Set(nativeMacDecls.map(\.name)) == expectedNativeMacNames)
+
         #expect(overlayDecls.count == 8)
         #expect(Set(overlayDecls.map(\.name)) == expectedOverlayNames)
 
@@ -120,8 +132,8 @@ struct CoordinateAndPrimitivesTests {
         #expect(Set(legacyGuideDecls.map(\.name)) == ["annotate_screen", "clear_annotations"])
         #expect(Set(hitlDecls.map(\.name)) == expectedHITLNames)
 
-        // Every desktop CU, overlay, camera, and legacy guide declaration must be NON_BLOCKING and require `intent`
-        for decl in fullDecls + overlayDecls + cameraDecls + legacyGuideDecls {
+        // Every desktop CU, native macOS, overlay, camera, and legacy guide declaration must be NON_BLOCKING and require `intent`
+        for decl in fullDecls + nativeMacDecls + overlayDecls + cameraDecls + legacyGuideDecls {
             #expect(decl.behavior == .nonBlocking, "Expected NON_BLOCKING on \(decl.name)")
             let required = decl.parameters.required ?? []
             #expect(required.contains("intent"), "Expected required intent on \(decl.name)")
@@ -133,12 +145,13 @@ struct CoordinateAndPrimitivesTests {
             #expect(decl.behavior == .nonBlocking, "Expected NON_BLOCKING on \(decl.name)")
         }
 
-        // Unified Act catalog contains 16 + 8 + 2 + 2 = 28 declarations and omits take_screenshot
+        // Unified Act catalog contains 16 + 6 + 8 + 2 + 2 = 34 declarations and omits take_screenshot
         let actTools = GeminiToolCatalog.tools(for: .act, tier: .fastest)
         #expect(actTools.count == 1)
         let unifiedDecls = try #require(actTools.first?.functionDeclarations)
-        #expect(unifiedDecls.count == 28)
+        #expect(unifiedDecls.count == 34)
         #expect(Set(unifiedDecls.map(\.name)) == expectedLiveNames
+            .union(expectedNativeMacNames)
             .union(expectedOverlayNames)
             .union(expectedCameraNames)
             .union(expectedHITLNames))
@@ -150,14 +163,16 @@ struct CoordinateAndPrimitivesTests {
 
         let rawJSON = try #require(String(data: encoded, encoding: .utf8))
         #expect(rawJSON.contains("\"NON_BLOCKING\""))
+        #expect(rawJSON.contains("\"open_application\""))
+        #expect(rawJSON.contains("\"run_shortcut\""))
         #expect(rawJSON.contains("\"overlay_text_card\""))
         #expect(rawJSON.contains("\"overlay_checklist\""))
         #expect(rawJSON.contains("\"open_camera_preview\""))
         #expect(!rawJSON.contains("\"take_screenshot\""))
     }
 
-    @Test("Parses all 17 official Desktop CU + 8 Skydive Overlay + 2 Camera + 2 HITL + 2 Legacy primitives (31 total)")
-    func parseAllThirtyOnePrimitives() throws {
+    @Test("Parses all 17 Desktop CU + 6 Native macOS + 8 Skydive Overlay + 2 Camera + 2 HITL + 2 Legacy primitives (37 total)")
+    func parseAllThirtySevenPrimitives() throws {
         let cases: [(String, [String: JSONValue], ComputerUseAction)] = [
             // 17 Official Gemini 4 ENVIRONMENT_DESKTOP primitives
             ("click", ["x": .int(750), "y": .int(750), "intent": .string("Click Save")],
@@ -339,6 +354,20 @@ struct CoordinateAndPrimitivesTests {
             ("clear_annotations", ["intent": .string("Clear screen")],
              .clearAnnotations(intent: "Clear screen")),
 
+            // 6 Native macOS Fast-Path primitives
+            ("open_application", ["name": .string("Safari"), "intent": .string("Open Safari")],
+             .openApplication(name: "Safari", intent: "Open Safari")),
+            ("get_active_window_context", ["intent": .string("Inspect active window")],
+             .getActiveWindowContext(intent: "Inspect active window")),
+            ("clipboard_get", ["intent": .string("Read clipboard")],
+             .clipboardGet(intent: "Read clipboard")),
+            ("clipboard_set", ["text": .string("Hello clipboard"), "intent": .string("Copy summary")],
+             .clipboardSet(text: "Hello clipboard", intent: "Copy summary")),
+            ("run_applescript", ["script": .string("tell application \"Finder\" to get name of startup disk"), "intent": .string("Query Finder")],
+             .runAppleScript(script: "tell application \"Finder\" to get name of startup disk", intent: "Query Finder")),
+            ("run_shortcut", ["name": .string("Daily Briefing"), "input": .string("today"), "intent": .string("Run shortcut")],
+             .runShortcut(name: "Daily Briefing", input: "today", intent: "Run shortcut")),
+
             // 2 HITL Safety & Yield primitives
             ("request_confirmation", [
                 "action_summary": .string("send email"),
@@ -353,7 +382,7 @@ struct CoordinateAndPrimitivesTests {
              .yieldToUser(reason: "Enter 2FA code"))
         ]
 
-        #expect(cases.count == 31)
+        #expect(cases.count == 37)
         for (name, args, expected) in cases {
             let parsed = try ComputerUseAction.parse(name: name, args: args)
             #expect(parsed == expected, "Mismatch parsing \(name)")
@@ -502,12 +531,17 @@ struct CoordinateAndPrimitivesTests {
         #expect(makeConfirm("   ").tabPromptLabel.contains("Tab"))
     }
 
-    @Test("Maps macOS modifiers, keycodes, and keycap glyphs cleanly")
+    @Test("Maps macOS + X11 modifiers, keycodes, and keycap glyphs cleanly")
     func keycodeAndGlyphMapping() {
         #expect(ComputerUseExecutor.modifierInfo(for: "Command")?.0 == .maskCommand)
+        #expect(ComputerUseExecutor.modifierInfo(for: "Super_L")?.0 == .maskCommand)
+        #expect(ComputerUseExecutor.modifierInfo(for: "Meta_L")?.0 == .maskCommand)
         #expect(ComputerUseExecutor.modifierInfo(for: "ctrl")?.0 == .maskControl)
+        #expect(ComputerUseExecutor.modifierInfo(for: "Control_L")?.0 == .maskControl)
         #expect(ComputerUseExecutor.modifierInfo(for: "Option")?.0 == .maskAlternate)
+        #expect(ComputerUseExecutor.modifierInfo(for: "Alt_L")?.0 == .maskAlternate)
         #expect(ComputerUseExecutor.modifierInfo(for: "Shift")?.0 == .maskShift)
+        #expect(ComputerUseExecutor.modifierInfo(for: "Shift_L")?.0 == .maskShift)
 
         #expect(ComputerUseExecutor.keyCode(for: "Return") != nil)
         #expect(ComputerUseExecutor.keyCode(for: "Escape") != nil)
@@ -516,6 +550,8 @@ struct CoordinateAndPrimitivesTests {
         #expect(ComputerUseExecutor.keyCode(for: "f12") != nil)
 
         #expect(ComputerUseExecutor.displayGlyph(for: "Command") == "⌘")
+        #expect(ComputerUseExecutor.displayGlyph(for: "Super_L") == "⌘")
+        #expect(ComputerUseExecutor.displayGlyph(for: "Control_L") == "⌃")
         #expect(ComputerUseExecutor.displayGlyph(for: "Return") == "⏎")
         #expect(ComputerUseExecutor.displayGlyph(for: "Backspace") == "⌫")
         #expect(ComputerUseExecutor.displayGlyph(for: "k") == "K")

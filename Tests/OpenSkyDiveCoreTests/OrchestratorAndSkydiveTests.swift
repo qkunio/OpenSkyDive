@@ -35,12 +35,29 @@ private final class MockScreenCaptureService: ScreenCaptureProviding, @unchecked
 private final class MockAudioDuplexService: AudioDuplexProviding, @unchecked Sendable {
     private struct State {
         var isMuted: Bool = false
+        var isModelSpeaking: Bool = false
         var enqueuedOutputBytes: Int = 0
         var flushCount: Int = 0
+        var startStatus: AudioDuplexStartStatus
+        var onLocalBargeIn: (@Sendable () -> Void)?
+        var onPlaybackStateChanged: (@Sendable (Bool) -> Void)?
     }
-    private let lock = Mutex<State>(State())
+    private let lock: Mutex<State>
+
+    init(
+        startStatus: AudioDuplexStartStatus = AudioDuplexStartStatus(
+            isCaptureActive: true,
+            isPlaybackActive: true,
+            isAECActive: true,
+            isOutputOnly: false,
+            warningMessage: nil
+        )
+    ) {
+        self.lock = Mutex(State(startStatus: startStatus))
+    }
 
     var isMuted: Bool { lock.withLock { $0.isMuted } }
+    var isModelSpeaking: Bool { lock.withLock { $0.isModelSpeaking } }
     var enqueuedOutputBytes: Int { lock.withLock { $0.enqueuedOutputBytes } }
     var flushCount: Int { lock.withLock { $0.flushCount } }
 
@@ -50,10 +67,48 @@ private final class MockAudioDuplexService: AudioDuplexProviding, @unchecked Sen
         onOutputLevel: @escaping @Sendable (Float) -> Void
     ) async throws {}
 
+    func startDuplex(
+        preferredInputUID: String?,
+        onInputPCM16k: @escaping @Sendable (Data) -> Void,
+        onInputLevel: @escaping @Sendable (Float) -> Void,
+        onOutputLevel: @escaping @Sendable (Float) -> Void,
+        onPlaybackStateChanged: @escaping @Sendable (Bool) -> Void,
+        onLocalBargeIn: @escaping @Sendable () -> Void,
+        onRuntimeStatusChanged: @escaping @Sendable (AudioDuplexStartStatus) -> Void
+    ) async throws -> AudioDuplexStartStatus {
+        lock.withLock { state in
+            state.onLocalBargeIn = onLocalBargeIn
+            state.onPlaybackStateChanged = onPlaybackStateChanged
+            return state.startStatus
+        }
+    }
+
+    func simulateLocalBargeIn() {
+        let cb = lock.withLock { $0.onLocalBargeIn }
+        cb?()
+    }
+
+    func simulatePlaybackState(_ playing: Bool) {
+        let cb = lock.withLock { $0.onPlaybackStateChanged }
+        cb?(playing)
+    }
+
     func stop() async {}
 
     func setInputMuted(_ muted: Bool) async {
         lock.withLock { $0.isMuted = muted }
+    }
+
+    func setModelSpeaking(_ speaking: Bool) async {
+        lock.withLock { $0.isModelSpeaking = speaking }
+    }
+
+    func isAECActive() async -> Bool {
+        lock.withLock { $0.startStatus.isAECActive }
+    }
+
+    func isOutputOnly() async -> Bool {
+        lock.withLock { $0.startStatus.isOutputOnly }
     }
 
     func enqueueOutputPCM24k(_ pcmData: Data) async {
@@ -68,11 +123,21 @@ private final class MockAudioDuplexService: AudioDuplexProviding, @unchecked Sen
 private final class MockComputerUseExecutor: ComputerUseExecuting, @unchecked Sendable {
     private struct State {
         var executed: [(ComputerUseAction, ActionSpeed)] = []
+        var releaseAllHeldKeysCount: Int = 0
+        var injectedError: Error?
     }
     private let lock = Mutex<State>(State())
 
     var executedActions: [(ComputerUseAction, ActionSpeed)] {
         lock.withLock { $0.executed }
+    }
+
+    var releaseAllHeldKeysCount: Int {
+        lock.withLock { $0.releaseAllHeldKeysCount }
+    }
+
+    func setInjectedError(_ error: Error?) {
+        lock.withLock { $0.injectedError = error }
     }
 
     func execute(
@@ -81,7 +146,57 @@ private final class MockComputerUseExecutor: ComputerUseExecuting, @unchecked Se
         speed: ActionSpeed,
         onOverlayEffect: @escaping @Sendable (OverlayEffectKind) -> Void
     ) async throws {
+        if let err = lock.withLock({ $0.injectedError }) {
+            throw err
+        }
         lock.withLock { $0.executed.append((action, speed)) }
+    }
+
+    func releaseAllHeldKeys() async {
+        lock.withLock { $0.releaseAllHeldKeysCount += 1 }
+    }
+}
+
+private final class MockDesktopContextService: DesktopContextProviding, @unchecked Sendable {
+    private struct State {
+        var context: DesktopWindowContext = DesktopWindowContext(
+            appName: "Safari",
+            bundleIdentifier: "com.apple.Safari",
+            windowTitle: "OpenSkyDive Docs",
+            selectedText: "full-duplex audio",
+            displayID: 1
+        )
+        var clipboard: String = "initial clipboard"
+        var openedApps: [String] = []
+    }
+    private let lock = Mutex<State>(State())
+
+    var openedApps: [String] { lock.withLock { $0.openedApps } }
+    var clipboardValue: String { lock.withLock { $0.clipboard } }
+
+    func currentActiveWindowContext() async -> DesktopWindowContext? {
+        lock.withLock { $0.context }
+    }
+
+    func openApplication(nameOrBundleID: String) async throws -> String {
+        lock.withLock { $0.openedApps.append(nameOrBundleID) }
+        return nameOrBundleID
+    }
+
+    func readClipboard() async -> String {
+        lock.withLock { $0.clipboard }
+    }
+
+    func writeClipboard(_ text: String) async {
+        lock.withLock { $0.clipboard = text }
+    }
+
+    func runAppleScript(_ script: String) async throws -> String {
+        "applescript_ok"
+    }
+
+    func runShortcut(name: String, input: String?) async throws -> String {
+        "shortcut_ok:\(name)"
     }
 }
 
@@ -157,19 +272,28 @@ struct OrchestratorAndSkydiveTests {
     }
 
     private func makeHarness(
-        permissions: PermissionStatus = PermissionStatus(screenRecording: true, accessibility: true, microphone: true, camera: true, apiKeyConfigured: false)
+        permissions: PermissionStatus = PermissionStatus(screenRecording: true, accessibility: true, microphone: true, camera: true, apiKeyConfigured: false),
+        audioStartStatus: AudioDuplexStartStatus = AudioDuplexStartStatus(
+            isCaptureActive: true,
+            isPlaybackActive: true,
+            isAECActive: true,
+            isOutputOnly: false,
+            warningMessage: nil
+        )
     ) -> (
         orchestrator: OpenSkyDiveOrchestrator,
         audio: MockAudioDuplexService,
         executor: MockComputerUseExecutor,
         humanControl: MockHumanControlMonitor,
         camera: MockCameraCaptureService,
+        desktopContext: MockDesktopContextService,
         defaults: UserDefaults
     ) {
-        let audio = MockAudioDuplexService()
+        let audio = MockAudioDuplexService(startStatus: audioStartStatus)
         let executor = MockComputerUseExecutor()
         let humanControl = MockHumanControlMonitor()
         let camera = MockCameraCaptureService()
+        let desktopContext = MockDesktopContextService()
         let defaults = makeTestSuiteDefaults()
         let bundle = ServiceBundle(
             screenCapture: MockScreenCaptureService(),
@@ -177,14 +301,15 @@ struct OrchestratorAndSkydiveTests {
             computerUse: executor,
             humanControl: humanControl,
             permissions: MockPermissionChecker(status: permissions),
-            cameraCapture: camera
+            cameraCapture: camera,
+            desktopContext: desktopContext
         )
         let orchestrator = OpenSkyDiveOrchestrator(
             services: bundle,
             keyStore: APIKeyStore(useKeychain: false, environment: [:]),
             userDefaults: defaults
         )
-        return (orchestrator, audio, executor, humanControl, camera, defaults)
+        return (orchestrator, audio, executor, humanControl, camera, desktopContext, defaults)
     }
 
     @Test("Bilingual UI strings switch cleanly between Simplified Chinese (.zh) and English (.en)")
@@ -208,10 +333,10 @@ struct OrchestratorAndSkydiveTests {
         #expect(ActionSpeed.fast.displayName == "极速")
         #expect(ModelSpeed.default.displayName == "标准")
         #expect(ModelSpeed.fastest.displayName == "极速")
-        #expect(ModelSpeed.nativeCU.displayName == "原生 CU")
         #expect(ResponseStyle.cardsAndVoice.displayName == "卡片 + 语音")
         #expect(ResponseStyle.cardsOnly.displayName == "仅画面卡片")
         #expect(confirmZH.tabPromptLabel == "按 Tab 立即发送邮件")
+        #expect(AgentLifecycleState.speaking.defaultTaskLabel == "播报中")
         #expect(AgentLifecycleState.yielded.defaultTaskLabel == "已暂停 · 你正在控制")
 
         L10n.setOverride(.en)
@@ -220,14 +345,14 @@ struct OrchestratorAndSkydiveTests {
         #expect(ActionSpeed.fast.displayName == "Fast")
         #expect(ModelSpeed.default.displayName == "Default")
         #expect(ModelSpeed.fastest.displayName == "Fastest")
-        #expect(ModelSpeed.nativeCU.displayName == "Native CU")
         #expect(ResponseStyle.cardsAndVoice.displayName == "Visual Cards + Voice")
         #expect(ResponseStyle.cardsOnly.displayName == "Visual Cards Only")
         #expect(confirmEN.tabPromptLabel == "Tab to send email now")
+        #expect(AgentLifecycleState.speaking.defaultTaskLabel == "Speaking")
         #expect(AgentLifecycleState.yielded.defaultTaskLabel == "Paused — you have control")
     }
 
-    @Test("ActionSpeed, ModelSpeed, ResponseStyle, and customInstructions persist cleanly and apply exact pacing/wire values")
+    @Test("ActionSpeed, ModelSpeed, ResponseStyle, Wave-2 preferences, and legacy nativeCU migration persist cleanly")
     func settingsAndPersistence() async {
         // ActionSpeed monotonic pacing progression
         #expect(ActionSpeed.deliberate.cursorGlideDuration > ActionSpeed.balanced.cursorGlideDuration)
@@ -237,30 +362,39 @@ struct OrchestratorAndSkydiveTests {
         #expect(ActionSpeed.deliberate.postActionSettleNanoseconds > ActionSpeed.balanced.postActionSettleNanoseconds)
         #expect(ActionSpeed.balanced.postActionSettleNanoseconds > ActionSpeed.fast.postActionSettleNanoseconds)
 
-        // ModelSpeed properties
+        // ModelSpeed properties (no unsupported nativeCU!)
+        #expect(ModelSpeed.allCases == [.default, .fastest])
         #expect(ModelSpeed.fastest.thinkingLevelWireValue == "MINIMAL")
         #expect(ModelSpeed.default.thinkingLevelWireValue == "LOW")
-        #expect(ModelSpeed.nativeCU.thinkingLevelWireValue == "LOW")
         #expect(ModelSpeed.fastest.supportsToolResponseScheduling == true)
         #expect(ModelSpeed.default.supportsToolResponseScheduling == false)
-        #expect(ModelSpeed.nativeCU.supportsToolResponseScheduling == false)
 
         // ResponseStyle properties
         #expect(ResponseStyle.cardsAndVoice.speaksAloud == true)
         #expect(ResponseStyle.cardsOnly.speaksAloud == false)
 
-        let (orch, _, _, _, _, defaults) = makeHarness()
+        let (orch, _, _, _, _, _, defaults) = makeHarness()
         orch.setActionSpeed(.fast)
         await orch.setModelSpeed(.default)
         await orch.setResponseStyle(.cardsOnly)
         await orch.setCustomInstructions("  Use Apple Mail for email.  ")
         orch.setStartInCompactVoiceMode(true)
+        orch.setKeepFocusMode(.never)
+        orch.setPointerStyle(.systemCursor)
+        await orch.setVoiceInputMode(.pushToTalk)
+        await orch.setProactiveVideo(true)
+        orch.setIdleAutoPauseMinutes(10)
 
         #expect(orch.actionSpeed == .fast)
         #expect(orch.modelSpeed == .default)
         #expect(orch.responseStyle == .cardsOnly)
         #expect(orch.customInstructions == "Use Apple Mail for email.")
         #expect(orch.startInCompactVoiceMode == true)
+        #expect(orch.keepFocusMode == .never)
+        #expect(orch.pointerStyle == .systemCursor)
+        #expect(orch.voiceInputMode == .pushToTalk)
+        #expect(orch.proactiveVideo == true)
+        #expect(orch.idleAutoPauseMinutes == 10)
 
         // Re-hydrate a second orchestrator from the same UserDefaults and confirm persistence
         let restored = OpenSkyDiveOrchestrator(
@@ -280,11 +414,32 @@ struct OrchestratorAndSkydiveTests {
         #expect(restored.responseStyle == .cardsOnly)
         #expect(restored.customInstructions == "Use Apple Mail for email.")
         #expect(restored.hudMode == .compactOrb)
+        #expect(restored.keepFocusMode == .never)
+        #expect(restored.pointerStyle == .systemCursor)
+        #expect(restored.voiceInputMode == .pushToTalk)
+        #expect(restored.proactiveVideo == true)
+        #expect(restored.idleAutoPauseMinutes == 10)
+
+        // Legacy "nativeCU" persisted raw value must migrate cleanly to `.default`
+        defaults.set("nativeCU", forKey: "osd.modelSpeed")
+        let migrated = OpenSkyDiveOrchestrator(
+            services: ServiceBundle(
+                screenCapture: MockScreenCaptureService(),
+                audioDuplex: MockAudioDuplexService(),
+                computerUse: MockComputerUseExecutor(),
+                humanControl: MockHumanControlMonitor(),
+                permissions: MockPermissionChecker(),
+                cameraCapture: MockCameraCaptureService()
+            ),
+            keyStore: APIKeyStore(useKeychain: false, environment: [:]),
+            userDefaults: defaults
+        )
+        #expect(migrated.modelSpeed == .default)
     }
 
     @Test("ResponseStyle.cardsOnly mutes speaker PCM and streams outputTranscript into a floating Skydive card with trailing dot")
     func responseStyleCardsOnlyStreamsFloatingCard() async {
-        let (orch, audio, _, _, _, _) = makeHarness()
+        let (orch, audio, _, _, _, _, _) = makeHarness()
 
         // cardsAndVoice plays 24kHz PCM
         await orch.setResponseStyle(.cardsAndVoice)
@@ -312,7 +467,7 @@ struct OrchestratorAndSkydiveTests {
 
     @Test("All Skydive overlay & camera tool calls update overlayState, support live recolor/resize, and individual dismissOverlay(id:)")
     func richOverlaysAndIndividualDismissal() async throws {
-        let (orch, _, _, _, camera, _) = makeHarness()
+        let (orch, _, _, _, camera, _, _) = makeHarness()
 
         // 1. Create text card + arrow + highlight + checklist + sketch + badge + open camera
         await orch.handleLiveEvent(.toolCalls([
@@ -437,7 +592,7 @@ struct OrchestratorAndSkydiveTests {
 
     @Test("yieldFromHumanTakeover cancels running demoTask, clears stale telemetry, and stays yielded with plain-English label")
     func yieldFromHumanTakeoverCancelsDemoTask() async throws {
-        let (orch, _, _, _, _, _) = makeHarness()
+        let (orch, _, _, _, _, _, _) = makeHarness()
 
         orch.triggerDemoPreview()
         // Wait for Phase 1 to populate overlays
@@ -466,9 +621,9 @@ struct OrchestratorAndSkydiveTests {
         #expect(orch.overlayState.yieldedToastPoint == takeoverPt)
     }
 
-    @Test("Tab key and hands-free voice ('yes' / 'go ahead') approve pending confirmation; Esc / 'cancel' reject it")
+    @Test("Tab key and finalized hands-free voice approve pending confirmation; interim transcripts NEVER approve; Esc / 'cancel' reject")
     func tabAndVoiceConfirmationApproval() async throws {
-        let (orch, _, executor, humanControl, _, _) = makeHarness()
+        let (orch, _, executor, humanControl, _, _, _) = makeHarness()
 
         // Case 1: Approve high-stakes click via Tab key
         await orch.handleLiveEvent(.toolCalls([
@@ -501,7 +656,7 @@ struct OrchestratorAndSkydiveTests {
         #expect(humanControl.isAwaitingConfirmation == false)
         #expect(executor.executedActions.contains(where: { $0.0.canonicalName == "click" }))
 
-        // Case 2: Approve second high-stakes click via hands-free voice ("go ahead")
+        // Case 2: Interim transcripts ("yes", "好像") MUST NOT approve; finalized "go ahead" approves!
         let clicksBefore = executor.executedActions.filter { $0.0.canonicalName == "click" }.count
         await orch.handleLiveEvent(.toolCalls([
             GeminiFunctionCall(id: "send_2", name: "click", args: [
@@ -516,6 +671,12 @@ struct OrchestratorAndSkydiveTests {
         }
         #expect(orch.pendingConfirmation?.tabPromptLabel.contains("Tab") == true)
 
+        await orch.handleLiveEvent(.inputTranscript("yes", isInterim: true))
+        await orch.handleLiveEvent(.inputTranscript("好像", isInterim: true))
+        try await Task.sleep(nanoseconds: 40_000_000)
+        #expect(orch.pendingConfirmation != nil, "Interim transcript must NEVER approve pending confirmation")
+        #expect(executor.executedActions.filter { $0.0.canonicalName == "click" }.count == clicksBefore)
+
         await orch.handleLiveEvent(.inputTranscript("go ahead", isInterim: false))
 
         for _ in 0..<40 {
@@ -526,7 +687,7 @@ struct OrchestratorAndSkydiveTests {
         #expect(orch.pendingConfirmation == nil)
         #expect(executor.executedActions.filter { $0.0.canonicalName == "click" }.count == clicksBefore + 1)
 
-        // Case 3: Reject third high-stakes click via voice ("cancel") -> must NOT execute click!
+        // Case 3: Interim "好像不对" rejects immediately without executing click!
         let clicksBeforeReject = executor.executedActions.filter { $0.0.canonicalName == "click" }.count
         await orch.handleLiveEvent(.toolCalls([
             GeminiFunctionCall(id: "send_3", name: "click", args: [
@@ -541,7 +702,7 @@ struct OrchestratorAndSkydiveTests {
         }
         #expect(orch.pendingConfirmation != nil)
 
-        await orch.handleLiveEvent(.inputTranscript("no, cancel that", isInterim: false))
+        await orch.handleLiveEvent(.inputTranscript("好像不对", isInterim: true))
 
         for _ in 0..<40 {
             if orch.pendingConfirmation == nil && orch.lifecycleState != .awaitingConfirmation { break }
@@ -551,19 +712,310 @@ struct OrchestratorAndSkydiveTests {
         #expect(executor.executedActions.filter { $0.0.canonicalName == "click" }.count == clicksBeforeReject)
     }
 
-    @Test("⌘D toggleInputMode switches expandedBar <-> compactOrb and updates mic mute state")
-    func hudPresentationModeToggle() async {
-        let (orch, audio, _, _, _, _) = makeHarness()
+    @Test("Decoupled HUD fold vs voice toggle: toggleHUDFold keeps mic state; toggleVoiceConnection keeps HUD mode; resetMemory & disconnectSession clean up")
+    func decoupledHUDFoldAndVoiceToggle() async {
+        let (orch, audio, _, _, _, _, _) = makeHarness()
         #expect(orch.hudMode == .expandedBar)
+        #expect(orch.isMicMuted == false)
 
-        await orch.handleHumanControlEvent(.toggleInputModeHotkey)
+        // Activate session via setupComplete so toggleVoiceConnection toggles mic cleanly
+        await orch.handleLiveEvent(.setupComplete)
+        #expect(orch.lifecycleState == .listening)
+
+        // Folding HUD does NOT mute mic
+        orch.toggleHUDFold()
         #expect(orch.hudMode == .compactOrb)
         #expect(orch.isMicMuted == false)
-        #expect(audio.isMuted == false)
 
-        await orch.handleHumanControlEvent(.toggleInputModeHotkey)
-        #expect(orch.hudMode == .expandedBar)
+        // Toggling voice connection mutes mic WITHOUT unfolding or collapsing HUD
+        await orch.toggleVoiceConnection()
         #expect(orch.isMicMuted == true)
         #expect(audio.isMuted == true)
+        #expect(orch.hudMode == .compactOrb)
+
+        // Unfolding HUD back to expandedBar does NOT change mic mute state
+        orch.setHUDPresentationMode(.expandedBar)
+        #expect(orch.hudMode == .expandedBar)
+        #expect(orch.isMicMuted == true)
+
+        // Unmuting via global voice hotkey preserves expandedBar
+        await orch.handleHumanControlEvent(.toggleInputModeHotkey)
+        #expect(orch.isMicMuted == false)
+        #expect(audio.isMuted == false)
+        #expect(orch.hudMode == .expandedBar)
+
+        // Add transcript + overlay, then verify resetMemory clears them cleanly
+        await orch.handleLiveEvent(.inputTranscript("hello", isInterim: false))
+        #expect(!orch.transcriptHistory.isEmpty)
+        await orch.resetMemory()
+        #expect(orch.transcriptHistory.isEmpty)
+        #expect(orch.telemetryHistory.isEmpty)
+        #expect(!orch.overlayState.hasAnyOverlays)
+
+        // disconnectSession returns cleanly to .idle
+        await orch.disconnectSession()
+        #expect(orch.lifecycleState == .idle)
+        #expect(orch.sessionStartedAt == nil)
+    }
+
+    // MARK: - Full-Duplex Audio DSP, Jitter Buffer, Local Barge-In & Output-Only Fallback
+
+    @Test("PCMChunkAccumulator coalesces arbitrary tap slices into fixed 50ms FIFO chunks; PlaybackJitterBuffer primes 50ms pre-roll; LocalBargeInDetector requires AEC + speaking")
+    func audioDSPChunkingJitterAndLocalBargeIn() {
+        // 1. PCMChunkAccumulator FIFO 1600-byte chunks (50ms @ 16kHz Int16 mono)
+        var acc = PCMChunkAccumulator(chunkBytes: 1600)
+        let sliceA = Data(repeating: 0x11, count: 1000)
+        let sliceB = Data(repeating: 0x22, count: 1000)
+        let sliceC = Data(repeating: 0x33, count: 1400)
+
+        let out1 = acc.append(sliceA)
+        #expect(out1.isEmpty)
+        #expect(acc.bufferedByteCount == 1000)
+
+        let out2 = acc.append(sliceB)
+        #expect(out2.count == 1)
+        #expect(out2[0].count == 1600)
+        #expect(out2[0].prefix(1000) == sliceA)
+        #expect(out2[0].suffix(600) == Data(repeating: 0x22, count: 600))
+        #expect(acc.bufferedByteCount == 400)
+
+        let out3 = acc.append(sliceC)
+        #expect(out3.count == 1)
+        #expect(out3[0].count == 1600)
+        #expect(out3[0].prefix(400) == Data(repeating: 0x22, count: 400))
+        #expect(out3[0].suffix(1200) == Data(repeating: 0x33, count: 1200))
+        #expect(acc.bufferedByteCount == 200)
+
+        let rem = acc.flushRemainder()
+        #expect(rem?.count == 200)
+        #expect(acc.bufferedByteCount == 0)
+
+        // 2. PlaybackJitterBuffer stages 2400 bytes (50ms @ 24kHz Int16 mono) before playing
+        var jitter = PlaybackJitterBuffer(preRollBytes: 2400)
+        #expect(jitter.isPrimed == false)
+        #expect(jitter.enqueue(Data(repeating: 0x01, count: 1200)) == nil)
+        let primed = jitter.enqueue(Data(repeating: 0x02, count: 1400))
+        #expect(primed?.count == 2600)
+        #expect(jitter.isPrimed == true)
+        // Subsequent chunks pass through immediately with zero extra latency
+        let passthrough = jitter.enqueue(Data(repeating: 0x03, count: 600))
+        #expect(passthrough?.count == 600)
+        jitter.reset()
+        #expect(jitter.isPrimed == false)
+
+        // 3. LocalBargeInDetector fires ONLY when isAECActive && isModelSpeaking && !isMuted
+        var barge = LocalBargeInDetector(sustainedThreshold: 0.13, burstThreshold: 0.28, requiredConsecutiveFrames: 2, cooldownSeconds: 0.65)
+        // Without AEC: NEVER triggers (prevents speaker echo self-interruption!)
+        #expect(barge.process(normalizedMicLevel: 0.50, isAECActive: false, isModelSpeaking: true, isMuted: false, uptime: 1.0) == false)
+        // When muted or model not speaking: NEVER triggers
+        #expect(barge.process(normalizedMicLevel: 0.50, isAECActive: true, isModelSpeaking: false, isMuted: false, uptime: 1.1) == false)
+        #expect(barge.process(normalizedMicLevel: 0.50, isAECActive: true, isModelSpeaking: true, isMuted: true, uptime: 1.2) == false)
+        // Sustained 2 frames with AEC + speaking triggers cleanly
+        #expect(barge.process(normalizedMicLevel: 0.16, isAECActive: true, isModelSpeaking: true, isMuted: false, uptime: 2.0) == false)
+        #expect(barge.process(normalizedMicLevel: 0.18, isAECActive: true, isModelSpeaking: true, isMuted: false, uptime: 2.05) == true)
+        // Cooldown prevents double trigger immediately after
+        #expect(barge.process(normalizedMicLevel: 0.45, isAECActive: true, isModelSpeaking: true, isMuted: false, uptime: 2.20) == false)
+        // After cooldown expires, burst triggers in a single frame
+        #expect(barge.process(normalizedMicLevel: 0.35, isAECActive: true, isModelSpeaking: true, isMuted: false, uptime: 3.00) == true)
+    }
+
+    @Test("Output-only audio fallback keeps 24kHz speaker playback working and surfaces actionable non-fatal Mic notice")
+    func outputOnlyAudioFallbackKeepsSpeakerAlive() async {
+        let outputOnlyStatus = AudioDuplexStartStatus(
+            isCaptureActive: false,
+            isPlaybackActive: true,
+            isAECActive: false,
+            isOutputOnly: true,
+            warningMessage: "Microphone permission denied — speaker playback remains active."
+        )
+        let (orch, audio, _, _, _, _, _) = makeHarness(audioStartStatus: outputOnlyStatus)
+
+        await orch.handleLiveEvent(.setupComplete)
+
+        #expect(orch.lifecycleState == .listening)
+        #expect(orch.isOutputOnlyAudio == true)
+        #expect(orch.isAECActive == false)
+        #expect(orch.nonFatalNotice?.contains("Microphone") == true)
+        #expect(orch.nonFatalNoticeAction == .openMicSettings)
+
+        // Speaker PCM STILL plays normally in output-only mode!
+        await orch.handleLiveEvent(.audioPCM24k(Data(repeating: 0x42, count: 960)))
+        #expect(audio.enqueuedOutputBytes == 960)
+
+        // Playback state callback transitions lifecycle cleanly to .speaking and back
+        audio.simulatePlaybackState(true)
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        #expect(orch.isModelSpeaking == true)
+        #expect(orch.lifecycleState == .speaking)
+
+        audio.simulatePlaybackState(false)
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        #expect(orch.isModelSpeaking == false)
+        #expect(orch.lifecycleState == .listening)
+    }
+
+    // MARK: - Double-Confirmation Deduplication & Per-callID Cancellation Safety
+
+    @Test("Approving request_confirmation grants a 10s token so the immediate follow-up sensitive click does NOT double-prompt")
+    func doubleConfirmationDeduplicationInOrchestrator() async throws {
+        let (orch, _, executor, _, _, _, _) = makeHarness()
+
+        // 1. Model calls request_confirmation before clicking Send
+        await orch.handleLiveEvent(.toolCalls([
+            GeminiFunctionCall(id: "req_1", name: "request_confirmation", args: [
+                "action_summary": .string("Send email"),
+                "reason": .string("External email"),
+                "x": .int(720), "y": .int(680)
+            ])
+        ]))
+
+        for _ in 0..<40 {
+            if orch.pendingConfirmation?.callID == "req_1" { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        #expect(orch.pendingConfirmation?.callID == "req_1")
+
+        // User approves once via Tab
+        await orch.handleHumanControlEvent(.approveConfirmationTab)
+        for _ in 0..<40 {
+            if orch.pendingConfirmation == nil { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        #expect(orch.pendingConfirmation == nil)
+
+        // 2. Model immediately follows up with the actual click on Send -> MUST execute without a second confirmation!
+        await orch.handleLiveEvent(.toolCalls([
+            GeminiFunctionCall(id: "click_send_1", name: "click", args: [
+                "x": .int(724), "y": .int(682),
+                "intent": .string("Send email")
+            ])
+        ]))
+
+        for _ in 0..<40 {
+            if executor.executedActions.contains(where: { $0.0.canonicalName == "click" }) { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        #expect(orch.pendingConfirmation == nil, "Follow-up click after approved request_confirmation must NOT prompt a second time")
+        #expect(executor.executedActions.contains(where: { $0.0.canonicalName == "click" }))
+    }
+
+    @Test("Per-callID concurrent NON_BLOCKING toolCallCancellation cancels only matching IDs without leaking confirmation continuations")
+    func perCallIDCancellationWithoutLeakingContinuations() async throws {
+        let (orch, _, _, humanControl, _, _, _) = makeHarness()
+
+        // Launch a blocking confirmation call AND an overlay card concurrently under distinct call IDs
+        await orch.handleLiveEvent(.toolCalls([
+            GeminiFunctionCall(id: "confirm_A", name: "request_confirmation", args: [
+                "action_summary": .string("Delete all drafts"),
+                "reason": .string("Destructive"),
+                "x": .int(250), "y": .int(750)
+            ]),
+            GeminiFunctionCall(id: "card_B", name: "overlay_text_card", args: [
+                "id": .string("concurrent_card"),
+                "text": .string("Card B survives cancellation of A"),
+                "x": .int(400), "y": .int(300),
+                "intent": .string("Show note")
+            ])
+        ]))
+
+        for _ in 0..<40 {
+            if orch.pendingConfirmation?.callID == "confirm_A" && !orch.overlayState.textCards.isEmpty { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        #expect(orch.pendingConfirmation?.callID == "confirm_A")
+        #expect(orch.overlayState.textCards.count == 1)
+        #expect(humanControl.isAwaitingConfirmation == true)
+
+        // Cancel ONLY confirm_A via toolCallCancellation -> continuation resolves cleanly without leaking or hanging!
+        await orch.handleLiveEvent(.toolCallCancellation(["confirm_A"]))
+
+        for _ in 0..<40 {
+            if orch.pendingConfirmation == nil && humanControl.isAwaitingConfirmation == false { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        #expect(orch.pendingConfirmation == nil)
+        #expect(humanControl.isAwaitingConfirmation == false)
+        #expect(orch.overlayState.textCards.count == 1, "Unrelated concurrent tool card_B must remain intact")
+    }
+
+    // MARK: - Perceptual Pixel-Diff Frame Gating & Native macOS Fast-Path Tools
+
+    @Test("PerceptualFrameDiffGate deduplicates static screens, emits meaningful diffs, honors force burst, and scaledCaptureDimensions preserves ultrawide readability")
+    func perceptualFrameDiffGatingAndUltrawideScaling() {
+        var gate = PerceptualFrameDiffGate(diffThreshold: 0.018, minEmitIntervalSeconds: 0.65)
+        let frameA = Array(repeating: UInt8(100), count: 576)
+        let frameSame = Array(repeating: UInt8(100), count: 576)
+        var frameTinyNoise = frameA
+        frameTinyNoise[0] = 104 // ~0.002% diff -> ignored
+        var frameBigChange = frameA
+        for i in 0..<120 { frameBigChange[i] = 240 } // >11% diff -> emitted
+
+        // First frame always emits
+        let r1 = gate.evaluate(thumbnail: frameA, uptime: 1.0)
+        #expect(r1.shouldEmit == true)
+
+        // Identical frame after interval is dropped
+        let r2 = gate.evaluate(thumbnail: frameSame, uptime: 2.0)
+        #expect(r2.shouldEmit == false)
+        #expect(r2.diffScore == 0.0)
+
+        // Tiny sub-threshold noise is dropped
+        let r3 = gate.evaluate(thumbnail: frameTinyNoise, uptime: 3.0)
+        #expect(r3.shouldEmit == false)
+        #expect(r3.diffScore < 0.018)
+
+        // Meaningful change within min interval is rate-limited
+        let r4 = gate.evaluate(thumbnail: frameBigChange, uptime: 1.2)
+        #expect(r4.shouldEmit == false)
+
+        // Meaningful change past min interval is emitted
+        let r5 = gate.evaluate(thumbnail: frameBigChange, uptime: 3.5)
+        #expect(r5.shouldEmit == true)
+        #expect(r5.diffScore >= 0.018)
+
+        // Force burst ALWAYS emits even on identical frame inside interval
+        let r6 = gate.evaluate(thumbnail: frameBigChange, uptime: 3.6, force: true)
+        #expect(r6.shouldEmit == true)
+
+        // Ultrawide scaling (3440x1440, aspect ~2.39) allows up to 1.35x width for legible UI text
+        let ultrawide = ScreenCaptureService.scaledCaptureDimensions(srcWidth: 3440, srcHeight: 1440, maxDimension: 1280)
+        #expect(ultrawide.width > 1280)
+        #expect(ultrawide.width <= 1728)
+        #expect(ultrawide.height >= 700)
+    }
+
+    @Test("Native macOS fast-path tools dispatch via DesktopContextProviding and Accessibility failure surfaces actionable notice")
+    func nativeMacToolsAndAccessibilityNotice() async throws {
+        let (orch, _, executor, _, _, desktopContext, _) = makeHarness()
+
+        await orch.handleLiveEvent(.toolCalls([
+            GeminiFunctionCall(id: "mac_1", name: "get_active_window_context", args: ["intent": .string("Read active app")]),
+            GeminiFunctionCall(id: "mac_2", name: "clipboard_set", args: ["text": .string("Updated clipboard"), "intent": .string("Write clipboard")]),
+            GeminiFunctionCall(id: "mac_3", name: "open_application", args: ["name": .string("Notes"), "intent": .string("Open Notes")])
+        ]))
+
+        for _ in 0..<40 {
+            if desktopContext.openedApps.contains("Notes") && desktopContext.clipboardValue == "Updated clipboard" && orch.latestWindowContext?.appName == "Safari" {
+                break
+            }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        #expect(orch.latestWindowContext?.appName == "Safari")
+        #expect(desktopContext.clipboardValue == "Updated clipboard")
+        #expect(desktopContext.openedApps == ["Notes"])
+
+        // When Accessibility is untrusted, ComputerUseExecutionError.accessibilityPermissionRequired surfaces actionable notice
+        executor.setInjectedError(ComputerUseExecutionError.accessibilityPermissionRequired)
+        await orch.handleLiveEvent(.toolCalls([
+            GeminiFunctionCall(id: "act_untrusted", name: "click", args: [
+                "x": .int(500), "y": .int(500), "intent": .string("Click Search")
+            ])
+        ]))
+
+        for _ in 0..<40 {
+            if orch.nonFatalNoticeAction == .openAccessibilitySettings { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        #expect(orch.nonFatalNoticeAction == .openAccessibilitySettings)
     }
 }

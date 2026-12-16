@@ -29,7 +29,7 @@ public struct OpenSkyDiveApp: App {
             dotColor = runtime.orchestrator.isDemoPreviewRunning
                 ? NSColor(red: 0.16, green: 0.54, blue: 1.0, alpha: 1)
                 : nil
-        case .connecting, .listening, .thinking:
+        case .connecting, .listening, .speaking, .thinking:
             dotColor = NSColor(red: 0.055, green: 0.647, blue: 0.914, alpha: 1)
         case .acting, .guiding:
             dotColor = NSColor(red: 0.145, green: 0.388, blue: 0.922, alpha: 1)

@@ -132,46 +132,69 @@ public struct HumanTakeoverDetector: Sendable, Equatable {
 }
 
 /// Native macOS human-in-the-loop monitor:
-/// 1) Global `Control + Space` hotkey via Carbon `RegisterEventHotKey` (falls back to `Option + Space` on conflict; works without Accessibility!)
-/// 2) Unified `CGEventTap` for double-`Escape` instant abort, physical mouse takeover, AND global `Tab`/`Esc` interception ONLY while a confirmation popover is active
-/// 3) Local `NSEvent` keyDown monitor for `⌘D` (Voice ↔ Typing toggle), confirmation `Tab`/`Esc`, and local double-`Escape` fallback
+/// 1) Customizable Carbon global HUD hotkey (default `⌃Space`, fallback `⌥Space` when claimed by IME, publishing the exact registered label)
+///    + global Voice toggle hotkey (`⌃⇧D`, customizable) so switching Voice works from any app!
+/// 2) Unified `CGEventTap` running on a **dedicated high-priority background `CFRunLoop` thread** (NEVER `CFRunLoopGetMain()`!)
+///    so OpenSkyDive's SwiftUI layout can never stall system-wide mouse or keyboard input.
+/// 3) Local `NSEvent` keyDown monitor for `⌘D` when HUD is focused + non-AX confirmation/Esc×2 fallback.
 public final class HumanControlService: HumanControlMonitoring, @unchecked Sendable {
     private struct DetectorState {
         var detector = HumanTakeoverDetector()
         var onEvent: (@Sendable (HumanControlEvent) -> Void)?
         var hasGlobalTap: Bool = false
+        var activeToggleLabel: String = "⌃ Space"
+        var toggleKeyCode: UInt32 = UInt32(kVK_Space)
+        var toggleModifiers: UInt32 = UInt32(controlKey)
+        var voiceKeyCode: UInt32 = UInt32(kVK_ANSI_D)
+        var voiceModifiers: UInt32 = UInt32(controlKey | shiftKey)
+    }
+
+    private struct TapThreadState: @unchecked Sendable {
+        var thread: Thread?
+        var runLoop: CFRunLoop?
+        var eventTap: CFMachPort?
+        var runLoopSource: CFRunLoopSource?
+        var retainedSelf: Unmanaged<HumanControlService>?
     }
 
     private final class HotKeyBox {
-        let onTrigger: @Sendable () -> Void
-        init(_ onTrigger: @escaping @Sendable () -> Void) {
+        let onTrigger: @Sendable (UInt32) -> Void
+        init(_ onTrigger: @escaping @Sendable (UInt32) -> Void) {
             self.onTrigger = onTrigger
         }
     }
 
-    private let detectorLock = Mutex<DetectorState>(DetectorState())
+    private static let toggleHotKeyID: UInt32 = 1
+    private static let voiceHotKeyID: UInt32 = 2
 
-    // Main-actor owned OS handles (Carbon HotKey, CGEventTap on main run loop, NSEvent local monitor)
-    @MainActor private var hotKeyRef: EventHotKeyRef?
+    private let detectorLock = Mutex<DetectorState>(DetectorState())
+    private let tapLock = Mutex<TapThreadState>(TapThreadState())
+
+    // Main-actor owned OS handles (Carbon HotKeys & local NSEvent monitor)
+    @MainActor private var toggleHotKeyRef: EventHotKeyRef?
+    @MainActor private var voiceHotKeyRef: EventHotKeyRef?
     @MainActor private var eventHandlerRef: EventHandlerRef?
     @MainActor private var retainedHotKeyBox: Unmanaged<HotKeyBox>?
-    @MainActor private var eventTap: CFMachPort?
-    @MainActor private var tapRunLoopSource: CFRunLoopSource?
-    @MainActor private var retainedTapSelf: Unmanaged<HumanControlService>?
     @MainActor private var localKeyMonitor: Any?
 
     public init() {}
 
     public func start(onEvent: @escaping @Sendable (HumanControlEvent) -> Void) async throws {
-        detectorLock.withLock { state in
+        let (tKey, tMod, vKey, vMod) = detectorLock.withLock { state -> (UInt32, UInt32, UInt32, UInt32) in
             state.onEvent = onEvent
+            return (state.toggleKeyCode, state.toggleModifiers, state.voiceKeyCode, state.voiceModifiers)
         }
+
+        stopBackgroundEventTap()
+        let tapInstalled = startBackgroundEventTap()
+        detectorLock.withLock { $0.hasGlobalTap = tapInstalled }
+
         await MainActor.run {
             self.stopMainActorResources()
-            self.registerGlobalHotKey(onEvent: onEvent)
-            let tapInstalled = self.installCGEventTap()
-            self.detectorLock.withLock { $0.hasGlobalTap = tapInstalled }
-            // Always install local monitor for ⌘D (Voice ↔ Typing) + confirmation Tab/Esc + non-AX Esc×2 fallback
+            self.installHotKeyHandler(onEvent: onEvent)
+            let label = self.registerToggleHotKey(keyCode: tKey, carbonModifiers: tMod)
+            self.detectorLock.withLock { $0.activeToggleLabel = label }
+            self.registerVoiceHotKey(keyCode: vKey, carbonModifiers: vMod)
             self.installLocalKeyMonitor()
         }
     }
@@ -183,6 +206,7 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
             state.detector.setAgentActing(false)
             state.detector.setAwaitingConfirmation(false)
         }
+        stopBackgroundEventTap()
         await MainActor.run {
             self.stopMainActorResources()
         }
@@ -192,14 +216,8 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
         detectorLock.withLock { state in
             state.detector.setAgentActing(acting)
         }
-        // If Accessibility was granted after initial start(), lazily upgrade to global CGEventTap
         if acting && AXIsProcessTrusted() {
-            await MainActor.run {
-                if self.eventTap == nil {
-                    let installed = self.installCGEventTap()
-                    self.detectorLock.withLock { $0.hasGlobalTap = installed }
-                }
-            }
+            ensureBackgroundTapInstalledIfTrusted()
         }
     }
 
@@ -208,36 +226,75 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
             state.detector.setAwaitingConfirmation(awaiting)
         }
         if awaiting && AXIsProcessTrusted() {
-            await MainActor.run {
-                if self.eventTap == nil {
-                    let installed = self.installCGEventTap()
-                    self.detectorLock.withLock { $0.hasGlobalTap = installed }
-                }
-            }
+            ensureBackgroundTapInstalledIfTrusted()
         }
     }
 
-    // MARK: - Carbon Global HotKey (Control+Space, fallback Option+Space)
+    public func updateGlobalToggleShortcut(keyCode: UInt32, carbonModifiers: UInt32) async -> String {
+        detectorLock.withLock { state in
+            state.toggleKeyCode = keyCode
+            state.toggleModifiers = carbonModifiers
+        }
+        let label = await MainActor.run {
+            self.registerToggleHotKey(keyCode: keyCode, carbonModifiers: carbonModifiers)
+        }
+        detectorLock.withLock { $0.activeToggleLabel = label }
+        return label
+    }
+
+    public func updateVoiceToggleShortcut(keyCode: UInt32, carbonModifiers: UInt32) async {
+        detectorLock.withLock { state in
+            state.voiceKeyCode = keyCode
+            state.voiceModifiers = carbonModifiers
+        }
+        await MainActor.run {
+            self.registerVoiceHotKey(keyCode: keyCode, carbonModifiers: carbonModifiers)
+        }
+    }
+
+    public func activeGlobalHotkeyLabel() async -> String {
+        detectorLock.withLock { $0.activeToggleLabel }
+    }
+
+    // MARK: - Carbon Global HotKeys (Customizable Toggle + Global Voice Toggle)
 
     @MainActor
-    private func registerGlobalHotKey(onEvent: @escaping @Sendable (HumanControlEvent) -> Void) {
+    private func installHotKeyHandler(onEvent: @escaping @Sendable (HumanControlEvent) -> Void) {
         var eventType = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
             eventKind: UInt32(kEventHotKeyPressed)
         )
 
-        let box = HotKeyBox {
-            onEvent(.toggleCapsuleHotkey)
+        let box = HotKeyBox { hotKeyID in
+            switch hotKeyID {
+            case Self.toggleHotKeyID:
+                onEvent(.toggleCapsuleHotkey)
+            case Self.voiceHotKeyID:
+                onEvent(.toggleInputModeHotkey)
+            default:
+                break
+            }
         }
         let unmanaged = Unmanaged.passRetained(box)
         self.retainedHotKeyBox = unmanaged
 
         let installStatus = InstallEventHandler(
             GetApplicationEventTarget(),
-            { _, _, userData -> OSStatus in
-                guard let userData else { return OSStatus(eventNotHandledErr) }
+            { _, eventRef, userData -> OSStatus in
+                guard let userData, let eventRef else { return OSStatus(eventNotHandledErr) }
+                var hkID = EventHotKeyID()
+                let err = GetEventParameter(
+                    eventRef,
+                    EventParamName(kEventParamDirectObject),
+                    EventParamType(typeEventHotKeyID),
+                    nil,
+                    MemoryLayout<EventHotKeyID>.size,
+                    nil,
+                    &hkID
+                )
+                guard err == noErr else { return err }
                 let box = Unmanaged<HotKeyBox>.fromOpaque(userData).takeUnretainedValue()
-                box.onTrigger()
+                box.onTrigger(hkID.id)
                 return noErr
             },
             1,
@@ -245,41 +302,83 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
             unmanaged.toOpaque(),
             &eventHandlerRef
         )
-        guard installStatus == noErr else {
-            unregisterGlobalHotKey()
-            return
-        }
-
-        let hotKeyID = EventHotKeyID(signature: Self.fourCharCode("OSDV"), id: 1)
-        let primaryStatus = RegisterEventHotKey(
-            UInt32(kVK_Space),
-            UInt32(controlKey),
-            hotKeyID,
-            GetApplicationEventTarget(),
-            0,
-            &hotKeyRef
-        )
-        if primaryStatus != noErr {
-            // Fallback to Option+Space if Control+Space is already claimed by another app/IME
-            let fallbackStatus = RegisterEventHotKey(
-                UInt32(kVK_Space),
-                UInt32(optionKey),
-                hotKeyID,
-                GetApplicationEventTarget(),
-                0,
-                &hotKeyRef
-            )
-            if fallbackStatus != noErr {
-                unregisterGlobalHotKey()
-            }
+        if installStatus != noErr {
+            unregisterAllHotKeys()
         }
     }
 
     @MainActor
-    private func unregisterGlobalHotKey() {
-        if let hotKeyRef {
-            UnregisterEventHotKey(hotKeyRef)
-            self.hotKeyRef = nil
+    @discardableResult
+    private func registerToggleHotKey(keyCode: UInt32, carbonModifiers: UInt32) -> String {
+        if let existing = toggleHotKeyRef {
+            UnregisterEventHotKey(existing)
+            toggleHotKeyRef = nil
+        }
+
+        let hkID = EventHotKeyID(signature: Self.fourCharCode("OSDV"), id: Self.toggleHotKeyID)
+        let primaryStatus = RegisterEventHotKey(
+            keyCode,
+            carbonModifiers,
+            hkID,
+            GetApplicationEventTarget(),
+            0,
+            &toggleHotKeyRef
+        )
+        if primaryStatus == noErr {
+            return Self.formatCarbonShortcut(keyCode: keyCode, carbonModifiers: carbonModifiers)
+        }
+
+        // If default Control+Space is claimed by macOS Chinese/English IME switch, fall back to Option+Space
+        // and explicitly return "⌥ Space" so every UI badge shows the TRUE active shortcut!
+        let fallbackKey = UInt32(kVK_Space)
+        let fallbackMod = UInt32(optionKey)
+        let fallbackStatus = RegisterEventHotKey(
+            fallbackKey,
+            fallbackMod,
+            hkID,
+            GetApplicationEventTarget(),
+            0,
+            &toggleHotKeyRef
+        )
+        if fallbackStatus == noErr {
+            return Self.formatCarbonShortcut(keyCode: fallbackKey, carbonModifiers: fallbackMod)
+        }
+
+        // Last resort fallback: Control+Option+Space
+        let thirdMod = UInt32(controlKey | optionKey)
+        if RegisterEventHotKey(fallbackKey, thirdMod, hkID, GetApplicationEventTarget(), 0, &toggleHotKeyRef) == noErr {
+            return Self.formatCarbonShortcut(keyCode: fallbackKey, carbonModifiers: thirdMod)
+        }
+
+        return Self.formatCarbonShortcut(keyCode: keyCode, carbonModifiers: carbonModifiers)
+    }
+
+    @MainActor
+    private func registerVoiceHotKey(keyCode: UInt32, carbonModifiers: UInt32) {
+        if let existing = voiceHotKeyRef {
+            UnregisterEventHotKey(existing)
+            voiceHotKeyRef = nil
+        }
+        let hkID = EventHotKeyID(signature: Self.fourCharCode("OSDV"), id: Self.voiceHotKeyID)
+        _ = RegisterEventHotKey(
+            keyCode,
+            carbonModifiers,
+            hkID,
+            GetApplicationEventTarget(),
+            0,
+            &voiceHotKeyRef
+        )
+    }
+
+    @MainActor
+    private func unregisterAllHotKeys() {
+        if let ref = toggleHotKeyRef {
+            UnregisterEventHotKey(ref)
+            toggleHotKeyRef = nil
+        }
+        if let ref = voiceHotKeyRef {
+            UnregisterEventHotKey(ref)
+            voiceHotKeyRef = nil
         }
         if let eventHandlerRef {
             RemoveEventHandler(eventHandlerRef)
@@ -291,59 +390,121 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
         }
     }
 
-    // MARK: - Unified CGEventTap (.defaultTap with .listenOnly fallback)
+    // MARK: - Dedicated Background-Thread CGEventTap (Zero Main-Thread Input Freeze Risk!)
 
-    @MainActor
-    @discardableResult
-    private func installCGEventTap() -> Bool {
-        let mask: CGEventMask =
-            (1 << CGEventType.keyDown.rawValue) |
-            (1 << CGEventType.mouseMoved.rawValue) |
-            (1 << CGEventType.leftMouseDown.rawValue) |
-            (1 << CGEventType.rightMouseDown.rawValue) |
-            (1 << CGEventType.otherMouseDown.rawValue) |
-            (1 << CGEventType.leftMouseDragged.rawValue)
-
-        let unmanaged = Unmanaged.passRetained(self)
-        let callback: CGEventTapCallBack = { _, type, event, userInfo -> Unmanaged<CGEvent>? in
-            guard let userInfo else { return Unmanaged.passUnretained(event) }
-            let service = Unmanaged<HumanControlService>.fromOpaque(userInfo).takeUnretainedValue()
-            let shouldConsume = service.handleCGEvent(type: type, event: event)
-            return shouldConsume ? nil : Unmanaged.passUnretained(event)
-        }
-
-        // Prefer .defaultTap so global Tab/Esc confirmation keys are cleanly intercepted without moving target app focus;
-        // gracefully fall back to .listenOnly if macOS denies active tapping.
-        let tap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: mask,
-            callback: callback,
-            userInfo: unmanaged.toOpaque()
-        ) ?? CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .listenOnly,
-            eventsOfInterest: mask,
-            callback: callback,
-            userInfo: unmanaged.toOpaque()
-        )
-
-        guard let tap else {
-            unmanaged.release()
-            return false
-        }
-
-        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-
-        self.retainedTapSelf = unmanaged
-        self.eventTap = tap
-        self.tapRunLoopSource = source
-        return true
+    private func ensureBackgroundTapInstalledIfTrusted() {
+        let alreadyInstalled = tapLock.withLock { $0.eventTap != nil }
+        guard !alreadyInstalled else { return }
+        let installed = startBackgroundEventTap()
+        detectorLock.withLock { $0.hasGlobalTap = installed }
     }
+
+    @discardableResult
+    private func startBackgroundEventTap() -> Bool {
+        let readySem = DispatchSemaphore(value: 0)
+        let successLock = Mutex<Bool>(false)
+
+        let thread = Thread { [weak self] in
+            guard let self else {
+                readySem.signal()
+                return
+            }
+
+            let mask: CGEventMask =
+                (1 << CGEventType.keyDown.rawValue) |
+                (1 << CGEventType.mouseMoved.rawValue) |
+                (1 << CGEventType.leftMouseDown.rawValue) |
+                (1 << CGEventType.rightMouseDown.rawValue) |
+                (1 << CGEventType.otherMouseDown.rawValue) |
+                (1 << CGEventType.leftMouseDragged.rawValue)
+
+            let unmanaged = Unmanaged.passRetained(self)
+            let callback: CGEventTapCallBack = { _, type, event, userInfo -> Unmanaged<CGEvent>? in
+                guard let userInfo else { return Unmanaged.passUnretained(event) }
+                let service = Unmanaged<HumanControlService>.fromOpaque(userInfo).takeUnretainedValue()
+                let shouldConsume = service.handleCGEvent(type: type, event: event)
+                return shouldConsume ? nil : Unmanaged.passUnretained(event)
+            }
+
+            let tap = CGEvent.tapCreate(
+                tap: .cgSessionEventTap,
+                place: .headInsertEventTap,
+                options: .defaultTap,
+                eventsOfInterest: mask,
+                callback: callback,
+                userInfo: unmanaged.toOpaque()
+            ) ?? CGEvent.tapCreate(
+                tap: .cgSessionEventTap,
+                place: .headInsertEventTap,
+                options: .listenOnly,
+                eventsOfInterest: mask,
+                callback: callback,
+                userInfo: unmanaged.toOpaque()
+            )
+
+            guard let tap else {
+                unmanaged.release()
+                readySem.signal()
+                return
+            }
+
+            let rl = CFRunLoopGetCurrent()
+            let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+            CFRunLoopAddSource(rl, source, .commonModes)
+            CGEvent.tapEnable(tap: tap, enable: true)
+
+            self.tapLock.withLock { state in
+                state.runLoop = rl
+                state.eventTap = tap
+                state.runLoopSource = source
+                state.retainedSelf = unmanaged
+            }
+            successLock.withLock { $0 = true }
+            readySem.signal()
+
+            CFRunLoopRun()
+
+            // Cleanup on the tap thread itself right before exit
+            let cleanup = self.tapLock.withLock { state -> (CFMachPort?, CFRunLoopSource?, Unmanaged<HumanControlService>?) in
+                let res = (state.eventTap, state.runLoopSource, state.retainedSelf)
+                state.eventTap = nil
+                state.runLoopSource = nil
+                state.runLoop = nil
+                state.retainedSelf = nil
+                state.thread = nil
+                return res
+            }
+            if let t = cleanup.0 {
+                CGEvent.tapEnable(tap: t, enable: false)
+                if let s = cleanup.1 {
+                    CFRunLoopRemoveSource(rl, s, .commonModes)
+                }
+                CFMachPortInvalidate(t)
+            }
+            cleanup.2?.release()
+        }
+
+        thread.name = "dev.openskydive.eventtap"
+        thread.qualityOfService = .userInteractive
+        tapLock.withLock { $0.thread = thread }
+        thread.start()
+        _ = readySem.wait(timeout: .now() + 1.5)
+        return successLock.withLock { $0 }
+    }
+
+    private func stopBackgroundEventTap() {
+        let rl = tapLock.withLock { state -> CFRunLoop? in
+            if let tap = state.eventTap {
+                CGEvent.tapEnable(tap: tap, enable: false)
+            }
+            return state.runLoop
+        }
+        if let rl {
+            CFRunLoopStop(rl)
+        }
+    }
+
+    // MARK: - Local NSEvent Monitor (`⌘D` when HUD is active + non-AX fallback)
 
     @MainActor
     private func installLocalKeyMonitor() {
@@ -351,7 +512,7 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
             guard let self else { return event }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
-            // ⌘D toggles Voice ↔ Typing mode cleanly whenever OpenSkyDive is active
+            // ⌘D toggles Voice connection whenever OpenSkyDive is active
             if flags == .command && event.keyCode == UInt16(kVK_ANSI_D) {
                 let callback = self.detectorLock.withLock { $0.onEvent }
                 callback?(.toggleInputModeHotkey)
@@ -363,9 +524,9 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
             let now = ProcessInfo.processInfo.systemUptime
             let userData = event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0
 
-            // Handle Tab / Escape while awaiting confirmation, or Escape×2 when global CGEventTap is unavailable
+            // Only handle Tab / Escape locally when global CGEventTap is NOT installed (prevents double firing!)
             let result: (HumanControlEvent, (@Sendable (HumanControlEvent) -> Void), Bool)? = self.detectorLock.withLock { state in
-                guard let onEvent = state.onEvent else { return nil }
+                guard !state.hasGlobalTap, let onEvent = state.onEvent else { return nil }
                 if state.detector.isAwaitingConfirmation && !hasModifiers && (keyCode == Int64(kVK_Tab) || keyCode == Int64(kVK_Escape)) {
                     if let ev = state.detector.processKeyDown(
                         keyCode: keyCode,
@@ -375,7 +536,7 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
                     ) {
                         return (ev, onEvent, true)
                     }
-                } else if !state.hasGlobalTap && keyCode == Int64(kVK_Escape) {
+                } else if keyCode == Int64(kVK_Escape) {
                     if let ev = state.detector.processKeyDown(
                         keyCode: keyCode,
                         hasModifierKeys: hasModifiers,
@@ -400,34 +561,19 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
 
     @MainActor
     private func stopMainActorResources() {
-        unregisterGlobalHotKey()
-
-        if let tap = eventTap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-            if let source = tapRunLoopSource {
-                CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-            }
-            CFMachPortInvalidate(tap)
-            self.eventTap = nil
-            self.tapRunLoopSource = nil
-        }
-        if let retainedTapSelf {
-            retainedTapSelf.release()
-            self.retainedTapSelf = nil
-        }
+        unregisterAllHotKeys()
         if let localKeyMonitor {
             NSEvent.removeMonitor(localKeyMonitor)
             self.localKeyMonitor = nil
         }
     }
 
-    /// Returns `true` ONLY when a confirmation `Tab` or `Escape` should be consumed rather than passed to the underlying app.
+    /// Runs directly on the dedicated background `CFRunLoop` thread—zero MainActor blocking!
     private func handleCGEvent(type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            Task { @MainActor [weak self] in
-                if let tap = self?.eventTap {
-                    CGEvent.tapEnable(tap: tap, enable: true)
-                }
+            let tap = tapLock.withLock { $0.eventTap }
+            if let tap {
+                CGEvent.tapEnable(tap: tap, enable: true)
             }
             return false
         }
@@ -481,6 +627,51 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
             return shouldConsume
         }
         return false
+    }
+
+    // MARK: - Formatting Helpers
+
+    public static func formatCarbonShortcut(keyCode: UInt32, carbonModifiers: UInt32) -> String {
+        var mods = ""
+        if (carbonModifiers & UInt32(controlKey)) != 0 { mods += "⌃" }
+        if (carbonModifiers & UInt32(optionKey)) != 0 { mods += "⌥" }
+        if (carbonModifiers & UInt32(shiftKey)) != 0 { mods += "⇧" }
+        if (carbonModifiers & UInt32(cmdKey)) != 0 { mods += "⌘" }
+
+        let keyName: String = switch Int(keyCode) {
+        case kVK_Space: "Space"
+        case kVK_Return: "⏎"
+        case kVK_Tab: "⇥"
+        case kVK_Escape: "Esc"
+        case kVK_ANSI_A: "A"
+        case kVK_ANSI_B: "B"
+        case kVK_ANSI_C: "C"
+        case kVK_ANSI_D: "D"
+        case kVK_ANSI_E: "E"
+        case kVK_ANSI_F: "F"
+        case kVK_ANSI_G: "G"
+        case kVK_ANSI_H: "H"
+        case kVK_ANSI_I: "I"
+        case kVK_ANSI_J: "J"
+        case kVK_ANSI_K: "K"
+        case kVK_ANSI_L: "L"
+        case kVK_ANSI_M: "M"
+        case kVK_ANSI_N: "N"
+        case kVK_ANSI_O: "O"
+        case kVK_ANSI_P: "P"
+        case kVK_ANSI_Q: "Q"
+        case kVK_ANSI_R: "R"
+        case kVK_ANSI_S: "S"
+        case kVK_ANSI_T: "T"
+        case kVK_ANSI_U: "U"
+        case kVK_ANSI_V: "V"
+        case kVK_ANSI_W: "W"
+        case kVK_ANSI_X: "X"
+        case kVK_ANSI_Y: "Y"
+        case kVK_ANSI_Z: "Z"
+        default: "Key(\(keyCode))"
+        }
+        return mods.isEmpty ? keyName : "\(mods) \(keyName)"
     }
 
     private static func fourCharCode(_ string: String) -> OSType {

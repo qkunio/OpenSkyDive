@@ -608,6 +608,87 @@ public enum GeminiToolCatalog {
         ]
     }
 
+    /// Native macOS fast-path automation & semantic context tools (6 NON_BLOCKING declarations).
+    public static func nativeMacDeclarations(
+        behavior: FunctionBehavior = .nonBlocking
+    ) -> [GeminiFunctionDeclaration] {
+        [
+            GeminiFunctionDeclaration(
+                name: "open_application",
+                description: "Launches or focuses a macOS application directly by name or bundle identifier (e.g. 'Calculator', 'Safari', 'com.apple.mail') — much faster and more reliable than Spotlight.",
+                behavior: behavior,
+                parameters: GeminiSchema(
+                    type: "OBJECT",
+                    properties: [
+                        "name": GeminiSchema(type: "STRING", description: "Application name or bundle identifier."),
+                        "intent": intentSchema
+                    ],
+                    required: ["name", "intent"]
+                )
+            ),
+            GeminiFunctionDeclaration(
+                name: "get_active_window_context",
+                description: "Returns the frontmost macOS application name, bundle ID, focused window title, and currently selected text (via Accessibility).",
+                behavior: behavior,
+                parameters: GeminiSchema(
+                    type: "OBJECT",
+                    properties: ["intent": intentSchema],
+                    required: ["intent"]
+                )
+            ),
+            GeminiFunctionDeclaration(
+                name: "clipboard_get",
+                description: "Reads plain text currently stored in the macOS system clipboard.",
+                behavior: behavior,
+                parameters: GeminiSchema(
+                    type: "OBJECT",
+                    properties: ["intent": intentSchema],
+                    required: ["intent"]
+                )
+            ),
+            GeminiFunctionDeclaration(
+                name: "clipboard_set",
+                description: "Writes plain text into the macOS system clipboard so it can be pasted via Command+V.",
+                behavior: behavior,
+                parameters: GeminiSchema(
+                    type: "OBJECT",
+                    properties: [
+                        "text": GeminiSchema(type: "STRING", description: "Exact text to place on the clipboard."),
+                        "intent": intentSchema
+                    ],
+                    required: ["text", "intent"]
+                )
+            ),
+            GeminiFunctionDeclaration(
+                name: "run_applescript",
+                description: "Executes a concise AppleScript via osascript for deterministic macOS app automation (e.g. reading Safari URL, creating a Note, toggling system settings). Never run destructive shell commands without confirmation.",
+                behavior: behavior,
+                parameters: GeminiSchema(
+                    type: "OBJECT",
+                    properties: [
+                        "script": GeminiSchema(type: "STRING", description: "AppleScript source code to execute."),
+                        "intent": intentSchema
+                    ],
+                    required: ["script", "intent"]
+                )
+            ),
+            GeminiFunctionDeclaration(
+                name: "run_shortcut",
+                description: "Runs a named Apple Shortcut installed on this Mac via the Shortcuts CLI.",
+                behavior: behavior,
+                parameters: GeminiSchema(
+                    type: "OBJECT",
+                    properties: [
+                        "name": GeminiSchema(type: "STRING", description: "Exact Shortcut name."),
+                        "input": GeminiSchema(type: "STRING", description: "Optional text input passed to the Shortcut."),
+                        "intent": intentSchema
+                    ],
+                    required: ["name", "intent"]
+                )
+            )
+        ]
+    }
+
     public static func tools(for mode: AgentMode, tier: ModelSpeed) -> [GeminiTool] {
         switch mode {
         case .voice:
@@ -615,18 +696,12 @@ public enum GeminiToolCatalog {
         case .guide:
             return [GeminiTool(functionDeclarations: skydiveOverlayDeclarations() + cameraDeclarations())]
         case .act:
-            switch tier {
-            case .fastest, .default:
-                let all = desktopComputerUseDeclarations(includeTakeScreenshot: false)
-                    + skydiveOverlayDeclarations()
-                    + cameraDeclarations()
-                    + hitlSafetyDeclarations()
-                return [GeminiTool(functionDeclarations: all)]
-            case .nativeCU:
-                return [
-                    GeminiTool(computerUse: GeminiBuiltInComputerUse(environment: "ENVIRONMENT_DESKTOP"))
-                ]
-            }
+            let all = desktopComputerUseDeclarations(includeTakeScreenshot: false)
+                + nativeMacDeclarations()
+                + skydiveOverlayDeclarations()
+                + cameraDeclarations()
+                + hitlSafetyDeclarations()
+            return [GeminiTool(functionDeclarations: all)]
         }
     }
 }
@@ -642,6 +717,10 @@ public struct GeminiLiveSessionConfig: Sendable, Equatable {
     public var customInstructions: String
     public var proactiveVideo: Bool
     public var mediaResolution: String
+    public var vadStartSensitivity: String
+    public var vadEndSensitivity: String
+    public var vadPrefixPaddingMs: Int
+    public var vadSilenceDurationMs: Int
     public var sessionResumptionHandle: String?
     public var systemInstructionOverride: String?
 
@@ -652,8 +731,12 @@ public struct GeminiLiveSessionConfig: Sendable, Equatable {
         voice: GeminiVoice = .kore,
         responseStyle: ResponseStyle = .cardsAndVoice,
         customInstructions: String = "",
-        proactiveVideo: Bool = true,
+        proactiveVideo: Bool = false,
         mediaResolution: String = "MEDIA_RESOLUTION_HIGH",
+        vadStartSensitivity: String = "START_SENSITIVITY_HIGH",
+        vadEndSensitivity: String = "END_SENSITIVITY_HIGH",
+        vadPrefixPaddingMs: Int = 250,
+        vadSilenceDurationMs: Int = 750,
         sessionResumptionHandle: String? = nil,
         systemInstructionOverride: String? = nil
     ) {
@@ -665,6 +748,10 @@ public struct GeminiLiveSessionConfig: Sendable, Equatable {
         self.customInstructions = customInstructions
         self.proactiveVideo = proactiveVideo
         self.mediaResolution = mediaResolution
+        self.vadStartSensitivity = vadStartSensitivity
+        self.vadEndSensitivity = vadEndSensitivity
+        self.vadPrefixPaddingMs = vadPrefixPaddingMs
+        self.vadSilenceDurationMs = vadSilenceDurationMs
         self.sessionResumptionHandle = sessionResumptionHandle
         self.systemInstructionOverride = systemInstructionOverride
     }
@@ -696,10 +783,10 @@ public struct GeminiLiveSessionConfig: Sendable, Equatable {
             realtimeInputConfig: BidiRealtimeInputConfig(
                 automaticActivityDetection: BidiAutomaticActivityDetection(
                     disabled: false,
-                    startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
-                    endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
-                    prefixPaddingMs: 100,
-                    silenceDurationMs: 550
+                    startOfSpeechSensitivity: vadStartSensitivity,
+                    endOfSpeechSensitivity: vadEndSensitivity,
+                    prefixPaddingMs: vadPrefixPaddingMs,
+                    silenceDurationMs: vadSilenceDurationMs
                 ),
                 activityHandling: "START_OF_ACTIVITY_INTERRUPTS",
                 turnCoverage: "TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO"
@@ -1043,10 +1130,54 @@ public struct BidiGenerateContentContextUpdate: Sendable, Equatable, Codable {
 
 // MARK: - Inbound Server Wire Messages (`BidiGenerateContentServerMessage`)
 
-public enum GeminiInteractionStatus: String, Sendable, Equatable, Codable {
-    case unspecified = "INTERACTION_STATUS_UNSPECIFIED"
-    case inProgress = "IN_PROGRESS"
-    case idle = "IDLE"
+public enum GeminiInteractionStatus: Sendable, Equatable, Codable {
+    case unspecified
+    case inProgress
+    case idle
+    case unknown(String)
+
+    public var rawValue: String {
+        switch self {
+        case .unspecified: return "INTERACTION_STATUS_UNSPECIFIED"
+        case .inProgress: return "IN_PROGRESS"
+        case .idle: return "IDLE"
+        case .unknown(let raw): return raw
+        }
+    }
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "INTERACTION_STATUS_UNSPECIFIED":
+            self = .unspecified
+        case "IN_PROGRESS":
+            self = .inProgress
+        case "IDLE":
+            self = .idle
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self = Self(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public struct BidiVoiceActivity: Sendable, Equatable, Codable {
+    public let voiceActivityType: String?
+}
+
+public struct BidiServerError: Sendable, Equatable, Codable {
+    public let code: Int?
+    public let message: String?
+    public let status: String?
 }
 
 public struct BidiTranscription: Sendable, Equatable, Codable {
@@ -1120,4 +1251,6 @@ public struct BidiServerMessage: Sendable, Equatable, Codable {
     public let goAway: BidiGoAway?
     public let sessionResumptionUpdate: BidiSessionResumptionUpdate?
     public let usageMetadata: BidiUsageMetadata?
+    public let voiceActivity: BidiVoiceActivity?
+    public let error: BidiServerError?
 }

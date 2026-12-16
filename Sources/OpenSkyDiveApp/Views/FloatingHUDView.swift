@@ -52,7 +52,7 @@ public struct FloatingHUDView: View {
             return orchestrator.isDemoPreviewRunning ? .working : .idle
         case .connecting:
             return .connecting
-        case .listening:
+        case .listening, .speaking:
             return .listening
         case .thinking, .acting, .guiding:
             return .working
@@ -97,6 +97,7 @@ public struct FloatingHUDView: View {
         switch orchestrator.lifecycleState {
         case .connecting: return L10n.t("连接中…", "Connecting...")
         case .listening: return L10n.t("聆听中", "Listening")
+        case .speaking: return L10n.t("播报中", "Speaking")
         case .thinking, .acting, .guiding: return L10n.t("处理中", "Working")
         case .yielded: return L10n.t("已暂停 · 你正在控制", "Paused — you have control")
         case .awaitingConfirmation: return L10n.t("等待确认", "Waiting for confirmation")
