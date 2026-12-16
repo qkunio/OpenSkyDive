@@ -18,17 +18,22 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
     private var lastMeasuredContentSize: CGSize?
     private var deferredResizeTask: Task<Void, Never>?
 
-    public init<Content: View>(overlayID: UUID, rootView: Content) {
+    public init<Content: View>(
+        overlayID: UUID,
+        rootView: Content,
+        maxContentWidth: CGFloat = SkydiveChecklistCardView.maxCardWidth
+    ) {
         self.overlayID = overlayID
+        let initialWidth = max(140, ceil(maxContentWidth + DesignTokens.Geometry.panelShadowPaddingH * 2))
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 340, height: 140),
+            contentRect: NSRect(x: 0, y: 0, width: initialWidth, height: 140),
             styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         configureWindowProperties()
         delegate = self
-        updateContent(rootView)
+        updateContent(rootView, maxContentWidth: maxContentWidth)
     }
 
     deinit {
@@ -65,18 +70,26 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
         }
     }
 
-    public func updateContent<Content: View>(_ view: Content) {
+    public func updateContent<Content: View>(
+        _ view: Content,
+        maxContentWidth: CGFloat = SkydiveChecklistCardView.maxCardWidth
+    ) {
         lastMeasuredContentSize = nil
+        let padH = DesignTokens.Geometry.panelShadowPaddingH
+        let padV = DesignTokens.Geometry.panelShadowPaddingV
+        let maxPanelWidth = max(140, maxContentWidth + padH * 2)
         let padded = AnyView(
-            view
-                .padding(.horizontal, DesignTokens.Geometry.panelShadowPaddingH)
-                .padding(.vertical, DesignTokens.Geometry.panelShadowPaddingV)
-                .fixedSize()
-                .onGeometryChange(for: CGSize.self) { proxy in
-                    proxy.size
-                } action: { [weak self] _, newSize in
-                    self?.handleMeasuredContentSize(newSize)
-                }
+            PanelContentWidthLayout(maxWidth: maxPanelWidth) {
+                view
+                    .padding(.horizontal, padH)
+                    .padding(.vertical, padV)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGSize.self) { proxy in
+                proxy.size
+            } action: { [weak self] _, newSize in
+                self?.handleMeasuredContentSize(newSize)
+            }
         )
         if let hosting = hostingView {
             hosting.rootView = padded
@@ -103,11 +116,15 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
 
         guard let hosting = hostingView else { return }
         hosting.layoutSubtreeIfNeeded()
+        let fitting = hosting.fittingSize
         let resolvedSize: CGSize
-        if let measured = lastMeasuredContentSize, measured.width > 0, measured.height > 0 {
-            resolvedSize = measured
+        if let measured = lastMeasuredContentSize, measured.width > 10, measured.height > 10 {
+            resolvedSize = CGSize(
+                width: max(measured.width, fitting.width),
+                height: max(measured.height, fitting.height)
+            )
         } else {
-            resolvedSize = hosting.fittingSize
+            resolvedSize = fitting
         }
         applyFrame(for: resolvedSize, normalizedCenter: normalizedCenter, displayID: displayID)
     }
@@ -198,6 +215,37 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
     }
 }
 
+/// Measures floating panel content at its target `maxWidth` budget (never unbounded single-line width
+/// and never crushed by the panel's stale prior frame width) while hugging narrower single-line cards.
+private struct PanelContentWidthLayout: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let measured = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+        return CGSize(width: min(measured.width, maxWidth), height: measured.height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let subview = subviews.first else { return }
+        let targetWidth = min(bounds.width, maxWidth)
+        subview.place(
+            at: CGPoint(x: bounds.midX, y: bounds.midY),
+            anchor: .center,
+            proposal: ProposedViewSize(width: targetWidth, height: bounds.height)
+        )
+    }
+}
+
 /// Synchronizes the set of live `InteractiveOverlayCardPanel`s with `SpatialOverlayState.textCards` & `.checklists`.
 /// Diffs `textCards`, `checklists`, and `displayID` by `Equatable` before touching panels so frequent
 /// `ghostCursorNormalized` / effect updates NEVER flicker card hover state!
@@ -239,12 +287,16 @@ public final class InteractiveOverlayCardCoordinator {
                     onDismiss: { onDismiss(card.id) }
                 )
                 let panel = existingPanel ?? {
-                    let created = InteractiveOverlayCardPanel(overlayID: card.id, rootView: view)
+                    let created = InteractiveOverlayCardPanel(
+                        overlayID: card.id,
+                        rootView: view,
+                        maxContentWidth: maxWidth
+                    )
                     panelsByID[card.id] = created
                     return created
                 }()
                 if existingPanel != nil && (previousCard != card || displayChanged) {
-                    panel.updateContent(view)
+                    panel.updateContent(view, maxContentWidth: maxWidth)
                 }
                 panel.position(at: card.normalizedOrigin, displayID: displayID)
                 if !panel.isVisible {
@@ -261,18 +313,23 @@ public final class InteractiveOverlayCardCoordinator {
             let needsUpdate = (existingPanel == nil) || (previousChecklist != checklist) || displayChanged
 
             if needsUpdate {
+                let maxWidth = SkydiveChecklistCardView.maxCardWidth
                 let view = SkydiveChecklistCardView(
                     checklist: checklist,
                     alwaysShowCloseOnHover: true,
                     onDismiss: { onDismiss(checklist.id) }
                 )
                 let panel = existingPanel ?? {
-                    let created = InteractiveOverlayCardPanel(overlayID: checklist.id, rootView: view)
+                    let created = InteractiveOverlayCardPanel(
+                        overlayID: checklist.id,
+                        rootView: view,
+                        maxContentWidth: maxWidth
+                    )
                     panelsByID[checklist.id] = created
                     return created
                 }()
                 if existingPanel != nil && (previousChecklist != checklist || displayChanged) {
-                    panel.updateContent(view)
+                    panel.updateContent(view, maxContentWidth: maxWidth)
                 }
                 panel.position(at: checklist.normalizedOrigin, displayID: displayID)
                 if !panel.isVisible {

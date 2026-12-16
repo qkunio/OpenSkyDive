@@ -293,27 +293,28 @@ public struct SkydiveTextCardView: View {
         let fontSize = CGFloat(card.fontSize)
         ZStack(alignment: .topLeading) {
             // Card body with true frosted translucent glass backdrop (`glassCardSurface`) + inline streaming dot `●`
-            cardTextContent(fontSize: fontSize)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 14)
-                .frame(minWidth: 120, maxWidth: maxWidth, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .glassCardSurface(
-                    cornerRadius: DesignTokens.Geometry.cardCornerRadius,
-                    fillColor: baseFillColor,
-                    borderColor: borderColor,
-                    isCustomColor: isCustomColor
-                )
-                .overlay {
-                    if card.didResize {
-                        DashedResizeMarqueeOverlay(cornerRadius: DesignTokens.Geometry.cardCornerRadius)
-                            .transition(.opacity)
-                    }
+            BoundedWrappingLayout(minWidth: 120, maxWidth: maxWidth, alignment: .leading) {
+                cardTextContent(fontSize: fontSize)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+            }
+            .glassCardSurface(
+                cornerRadius: DesignTokens.Geometry.cardCornerRadius,
+                fillColor: baseFillColor,
+                borderColor: borderColor,
+                isCustomColor: isCustomColor
+            )
+            .overlay {
+                if card.didResize {
+                    DashedResizeMarqueeOverlay(cornerRadius: DesignTokens.Geometry.cardCornerRadius)
+                        .transition(.opacity)
                 }
-                .shadow(color: DesignTokens.Colors.cardShadow, radius: 20, x: 0, y: 8)
-                .animation(DesignTokens.Motion.springSnappy, value: card.backgroundColorHex)
-                .animation(DesignTokens.Motion.springSnappy, value: card.fontSize)
-                .animation(.easeOut(duration: 0.22), value: card.didResize)
+            }
+            .shadow(color: DesignTokens.Colors.cardShadow, radius: 20, x: 0, y: 8)
+            .animation(DesignTokens.Motion.springSnappy, value: card.backgroundColorHex)
+            .animation(DesignTokens.Motion.springSnappy, value: card.fontSize)
+            .animation(.easeOut(duration: 0.22), value: card.didResize)
 
             // Signature hover upper-left circular `×` dismiss button (exact OpenAI Skydive Help Center spec!)
             if let onDismiss, alwaysShowCloseOnHover {
@@ -361,6 +362,9 @@ public struct SkydiveTextCardView: View {
 // MARK: - Signature Skydive Frosted Glass Visual Checklist Card (Animated Hand-Drawn Green Checkmarks ✓)
 
 public struct SkydiveChecklistCardView: View {
+    public static let minCardWidth: CGFloat = 220
+    public static let maxCardWidth: CGFloat = 320
+
     public let checklist: OverlayChecklist
     public let alwaysShowCloseOnHover: Bool
     public let onDismiss: (() -> Void)?
@@ -379,22 +383,28 @@ public struct SkydiveChecklistCardView: View {
 
     public var body: some View {
         ZStack(alignment: .topLeading) {
-            VStack(alignment: .leading, spacing: 10) {
-                if !checklist.title.isEmpty {
-                    Text(checklist.title)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                }
+            BoundedWrappingLayout(
+                minWidth: Self.minCardWidth,
+                maxWidth: Self.maxCardWidth,
+                alignment: .leading
+            ) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if !checklist.title.isEmpty {
+                        Text(checklist.title)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(checklist.items) { item in
-                        ChecklistRowItemView(item: item)
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(checklist.items) { item in
+                            ChecklistRowItemView(item: item)
+                        }
                     }
                 }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 15)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 15)
-            .frame(minWidth: 220, maxWidth: 320, alignment: .leading)
             .glassCardSurface(
                 cornerRadius: DesignTokens.Geometry.cardCornerRadius,
                 fillColor: DesignTokens.Colors.glassCardTint,
@@ -486,6 +496,54 @@ private struct ChecklistRowItemView: View {
                 checkProgress = 0
             }
         }
+    }
+}
+
+/// Measures a single child within `[minWidth, maxWidth]` so multi-line text wraps cleanly before
+/// height measurement even when parents (such as `NSHostingView.fittingSize`) propose `width: nil`,
+/// while hugging shorter single-line content instead of greedily stretching to `maxWidth`.
+private struct BoundedWrappingLayout: Layout {
+    let minWidth: CGFloat
+    let maxWidth: CGFloat
+    let alignment: Alignment
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let upperWidth: CGFloat
+        if let proposedW = proposal.width, proposedW.isFinite {
+            upperWidth = max(minWidth, min(proposedW, maxWidth))
+        } else {
+            upperWidth = maxWidth
+        }
+        let childSize = subview.sizeThatFits(ProposedViewSize(width: upperWidth, height: nil))
+        let resolvedWidth = min(max(childSize.width, minWidth), upperWidth)
+        return CGSize(width: resolvedWidth, height: childSize.height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let subview = subviews.first else { return }
+        let anchor = UnitPoint(
+            x: alignment.horizontal == .leading ? 0 : (alignment.horizontal == .trailing ? 1 : 0.5),
+            y: alignment.vertical == .top ? 0 : (alignment.vertical == .bottom ? 1 : 0.5)
+        )
+        let origin = CGPoint(
+            x: bounds.minX + bounds.width * anchor.x,
+            y: bounds.minY + bounds.height * anchor.y
+        )
+        subview.place(
+            at: origin,
+            anchor: anchor,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
     }
 }
 
