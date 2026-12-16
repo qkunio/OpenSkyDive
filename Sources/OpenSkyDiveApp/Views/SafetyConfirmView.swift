@@ -2,11 +2,15 @@ import OpenSkyDiveCore
 import SwiftUI
 
 /// Exact OpenAI Skydive contextual in-place Safety Confirmation Popover:
-/// Dark charcoal rounded popover (`#1A1B1E`, `cornerRadius: 12`) with crisp drop shadow inside generous
-/// transparent panel padding and a downward-pointing triangle caret aimed directly at the hovered target button:
-/// `[✓ white circle badge] Tab to <action> now` + subtle clickable Approve / Cancel buttons.
+/// Dark charcoal rounded popover (`#1A1B1E`, `cornerRadius: 12`) with adaptive directional caret
+/// (`PopoverCaretShape(edge:)` pointing DOWN when above target, UP when flipped below target) and
+/// Wave-1's `ReviewCountdownBadge(progress:isVoiceArmed:)` supporting Tab, click, or verbal approval.
 public struct SafetyConfirmView: View {
     public let confirmation: PendingConfirmation
+    public let caretEdge: VerticalEdge
+    public let caretHorizontalOffset: CGFloat
+    public let countdownProgress: Double?
+    public let isVoiceArmed: Bool
     public let onApprove: () -> Void
     public let onReject: () -> Void
 
@@ -15,37 +19,66 @@ public struct SafetyConfirmView: View {
 
     public init(
         confirmation: PendingConfirmation,
+        caretEdge: VerticalEdge = .bottom,
+        caretHorizontalOffset: CGFloat = 0,
+        countdownProgress: Double? = nil,
+        isVoiceArmed: Bool = false,
         onApprove: @escaping () -> Void,
         onReject: @escaping () -> Void
     ) {
         self.confirmation = confirmation
+        self.caretEdge = caretEdge
+        self.caretHorizontalOffset = caretHorizontalOffset
+        self.countdownProgress = countdownProgress
+        self.isVoiceArmed = isVoiceArmed
         self.onApprove = onApprove
         self.onReject = onReject
     }
 
     public var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                // Clickable primary approve area: `[✓ white circle badge] Tab to <action> now`
-                Button(action: onApprove) {
-                    HStack(spacing: 8) {
-                        ZStack {
-                            Circle()
-                                .fill(Color.white)
-                                .frame(width: 20, height: 20)
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 10.5, weight: .black))
-                                .foregroundStyle(DesignTokens.Colors.safetyPopoverBg)
-                        }
+            // Upward-pointing caret when popover flipped BELOW a target near the top of the screen
+            if caretEdge == .top {
+                PopoverCaretShape(edge: .top)
+                    .fill(DesignTokens.Colors.safetyPopoverBg)
+                    .frame(width: 14, height: 7)
+                    .offset(x: caretHorizontalOffset, y: 0.5)
+            }
 
-                        Text(confirmation.tabPromptLabel)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(Color.white)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: 10) {
+                // Clickable primary approve area: `[ReviewCountdownBadge] Tab to <action> now`
+                Button(action: onApprove) {
+                    HStack(spacing: 7) {
+                        ReviewCountdownBadge(
+                            progress: countdownProgress,
+                            isVoiceArmed: isVoiceArmed,
+                            badgeSize: 20,
+                            checkmarkColor: DesignTokens.Colors.safetyPopoverBg
+                        )
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(confirmation.tabPromptLabel)
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(Color.white)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+
+                            if isVoiceArmed {
+                                HStack(spacing: 3.5) {
+                                    Image(systemName: "mic.fill")
+                                        .font(.system(size: 8.5, weight: .semibold))
+                                        .foregroundStyle(DesignTokens.Colors.orbCyanCore)
+                                    Text(L10n.t("或直接说「确认 / 好的」", "or say \"yes\" / \"go ahead\""))
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(Color.white.opacity(0.60))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                }
+                            }
+                        }
                     }
-                    .padding(.vertical, 5)
-                    .padding(.leading, 4)
+                    .padding(.vertical, 4)
+                    .padding(.leading, 3)
                     .padding(.trailing, 8)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -54,12 +87,12 @@ public struct SafetyConfirmView: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { isApproveHovered = $0 }
-                .help(L10n.t("按 Tab、点击或语音说「好的」立即确认", "Press Tab, click, or say \"yes\" to approve"))
+                .help(L10n.t("按 Tab、点击或语音说「确认」立即执行", "Press Tab, click, or say \"yes\" to approve"))
 
                 // Subtle divider + Cancel button (`Esc`)
                 Rectangle()
                     .fill(Color.white.opacity(0.14))
-                    .frame(width: 1, height: 18)
+                    .frame(width: 1, height: 20)
 
                 Button(action: onReject) {
                     HStack(spacing: 4) {
@@ -91,11 +124,13 @@ public struct SafetyConfirmView: View {
                     .strokeBorder(DesignTokens.Colors.safetyPopoverBorder, lineWidth: 1)
             )
 
-            // Downward-pointing triangle caret aimed cleanly at the hovered target button
-            DownwardCaretShape()
-                .fill(DesignTokens.Colors.safetyPopoverBg)
-                .frame(width: 14, height: 7)
-                .offset(y: -0.5)
+            // Downward-pointing caret when popover sits ABOVE the target button
+            if caretEdge == .bottom {
+                PopoverCaretShape(edge: .bottom)
+                    .fill(DesignTokens.Colors.safetyPopoverBg)
+                    .frame(width: 14, height: 7)
+                    .offset(x: caretHorizontalOffset, y: -0.5)
+            }
         }
         // Unified shadow around popover + caret inside generous >=24pt transparent padding so shadow NEVER clips!
         .compositingGroup()

@@ -70,8 +70,13 @@ public final class SpatialOverlayPanel: NSPanel {
     }
 
     public func attach(to displayID: CGDirectDisplayID) {
+        guard displayID != 0 else { return }
         targetDisplayID = displayID
         syncFrameToDisplay()
+    }
+
+    public func updateDisplay(_ displayID: CGDirectDisplayID) {
+        attach(to: displayID)
     }
 
     public func syncFrameToDisplay() {
@@ -94,12 +99,17 @@ public final class SpatialOverlayPanel: NSPanel {
         }
     }
 
+    public static func displayID(for screen: NSScreen) -> CGDirectDisplayID? {
+        guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            return nil
+        }
+        let id = CGDirectDisplayID(num.uint32Value)
+        return id != 0 ? id : nil
+    }
+
     public static func screen(for displayID: CGDirectDisplayID) -> NSScreen? {
         NSScreen.screens.first { screen in
-            guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
-                return false
-            }
-            return CGDirectDisplayID(num.uint32Value) == displayID
+            Self.displayID(for: screen) == displayID
         }
     }
 

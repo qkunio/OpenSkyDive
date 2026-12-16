@@ -1,13 +1,16 @@
 @preconcurrency import AVFoundation
 import AppKit
+import CoreGraphics
 import OpenSkyDiveCore
 import SwiftUI
 
-/// Borderless rounded-rectangle floating webcam preview window (`v2_webcam.png`) shown when `isCameraPreviewOpen == true`.
-/// Wraps a live `AVCaptureVideoPreviewLayer` inside a clean rounded container with hover upper-left `×` close button.
+/// Borderless rounded-rectangle floating webcam preview window shown when `isCameraPreviewOpen == true`.
+/// Wraps a live `AVCaptureVideoPreviewLayer` inside a clean rounded container with hover upper-left `×` close button
+/// and dynamic multi-display positioning following `orchestrator.activeDisplayID`.
 @MainActor
 public final class CameraPreviewPanel: NSPanel {
     private var hostingView: NSHostingView<AnyView>?
+    private var targetDisplayID: CGDirectDisplayID = 0
 
     public init() {
         let w: CGFloat = 296 + DesignTokens.Geometry.panelShadowPaddingH * 2
@@ -42,7 +45,11 @@ public final class CameraPreviewPanel: NSPanel {
     public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
 
-    public func present(session: AVCaptureSession?, onClose: @escaping () -> Void) {
+    public func present(
+        session: AVCaptureSession?,
+        displayID: CGDirectDisplayID = CGMainDisplayID(),
+        onClose: @escaping () -> Void
+    ) {
         let view = CameraPreviewCardView(session: session, onClose: onClose)
         let wrapped = AnyView(view)
         if let hosting = hostingView {
@@ -56,18 +63,30 @@ public final class CameraPreviewPanel: NSPanel {
             hostingView = hosting
         }
 
-        if !isVisible {
-            positionBottomRight()
+        let displayChanged = (displayID != 0 && targetDisplayID != displayID)
+        if !isVisible || displayChanged {
+            targetDisplayID = displayID
+            positionBottomRight(on: displayID)
         }
         orderFrontRegardless()
+    }
+
+    public func updateDisplay(_ displayID: CGDirectDisplayID) {
+        guard displayID != 0, displayID != targetDisplayID else { return }
+        targetDisplayID = displayID
+        if isVisible {
+            positionBottomRight(on: displayID)
+        }
     }
 
     public func dismiss() {
         orderOut(nil)
     }
 
-    private func positionBottomRight() {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+    private func positionBottomRight(on displayID: CGDirectDisplayID) {
+        guard let screen = SpatialOverlayPanel.screen(for: displayID) ?? NSScreen.main ?? NSScreen.screens.first else {
+            return
+        }
         let visible = screen.visibleFrame
         let margin: CGFloat = 24
         let origin = NSPoint(
@@ -121,6 +140,7 @@ private struct CameraPreviewCardView: View {
             .buttonStyle(.plain)
             .offset(x: -7, y: -7)
             .opacity(isHovered ? 1.0 : 0.0)
+            .allowsHitTesting(isHovered)
             .animation(.easeOut(duration: 0.15), value: isHovered)
             .help(L10n.t("关闭实时镜头", "Close camera preview"))
         }

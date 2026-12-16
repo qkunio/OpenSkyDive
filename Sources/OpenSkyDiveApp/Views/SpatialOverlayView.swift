@@ -5,21 +5,25 @@ import SwiftUI
 // MARK: - Full-Screen OpenAI Skydive Spatial Overlay Canvas (ZERO Neon Edge Border!)
 
 /// Transparent full-screen spatial overlay canvas rendering all Skydive visual primitives:
-/// - Floating streaming text cards (white / live custom colors / resize marquee / trailing `●` / hover upper-left `×`)
-/// - Vector pointer arrows & curved leader lines (`v1_ps_05`, `v1_ps_08`)
+/// - Floating frosted-glass streaming text cards (true Liquid Glass / custom voice colors / resize marquee / trailing `●` / hover `×`)
+/// - Vector pointer arrows & curved leader lines
 /// - Circle, rounded box, and spotlight highlights
-/// - Visual checklists with animated hand-drawn green checkmarks (`✓`)
+/// - Frosted-glass visual checklists with animated hand-drawn green checkmarks (`✓`)
 /// - Freehand vector sketches with live circular drawing-tip dot
 /// - AR floating badge labels
+/// - Dedicated Skydive virtual dart pointer (`SkydiveVirtualCursorView`) + crisp blue click rings (`SkydiveClickRingView`)
+/// - Transient drag vectors, scroll indicators, keycap HUD chips, near-cursor yield toast, and abort toast
 ///
-/// NOTE: Real OpenAI Skydive has ZERO full-screen colored neon edge border and keeps the native macOS pointer clean.
+/// NOTE: Real OpenAI Skydive has ZERO full-screen colored neon edge border.
 /// When `renderInteractiveCardsInline` is `false` (used by the live click-through `SpatialOverlayPanel`),
 /// `InteractiveOverlayCardCoordinator` renders the exact same `SkydiveTextCardView` & `SkydiveChecklistCardView`
-/// inside interactive per-card panels so hovering any card reveals its upper-left `×` button without blocking desktop clicks.
+/// inside gently draggable, hover-interactive per-card panels without blocking desktop clicks elsewhere.
 public struct SpatialOverlayView: View {
     public let orchestrator: OpenSkyDiveOrchestrator
     public let renderInteractiveCardsInline: Bool
     public let onDismissOverlay: ((UUID) -> Void)?
+
+    @State private var virtualCursorClickToken: Int = 0
 
     public init(
         orchestrator: OpenSkyDiveOrchestrator,
@@ -31,10 +35,28 @@ public struct SpatialOverlayView: View {
         self.onDismissOverlay = onDismissOverlay
     }
 
+    private var latestClickEffectID: UUID? {
+        orchestrator.overlayState.activeEffects.last {
+            if case .clickRipple = $0.kind { return true }
+            return false
+        }?.id
+    }
+
+    private var latestKeycapEffect: (id: UUID, keys: [String], preview: String?)? {
+        for effect in orchestrator.overlayState.activeEffects.reversed() {
+            if case .keycapHUD(let keys, let preview) = effect.kind {
+                return (effect.id, keys, preview)
+            }
+        }
+        return nil
+    }
+
     public var body: some View {
         GeometryReader { geo in
             let size = geo.size
             let overlay = orchestrator.overlayState
+            let shouldRenderVirtualCursor = overlay.ghostCursorVisible
+                && (orchestrator.pointerStyle == .skydiveVirtual || latestClickEffectID != nil)
 
             ZStack {
                 // 1. Spotlight ROI cutouts (underneath all foreground annotations)
@@ -65,7 +87,7 @@ public struct SpatialOverlayView: View {
                     LegacyVectorAnnotationLayer(annotation: annotation, canvasSize: size)
                 }
 
-                // 6. Floating Text Cards & Checklists (rendered inline for previews/snapshots; hosted in interactive panels live)
+                // 6. Floating Frosted-Glass Text Cards & Checklists (inline for previews/snapshots; hosted in interactive panels live)
                 if renderInteractiveCardsInline {
                     ForEach(overlay.textCards) { card in
                         let pt = clampedCardCenter(
@@ -110,17 +132,55 @@ public struct SpatialOverlayView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
 
-                // 8. Whisper-subtle click ripple ONLY in Deliberate action speed so learners can track clicks
-                if orchestrator.speedPreset == .deliberate {
-                    ForEach(overlay.activeEffects) { effect in
-                        if case .clickRipple(let at, _, _) = effect.kind {
-                            SubtleClickRippleView()
-                                .position(denormalize(at, in: size))
+                // 8. Transient Desktop Action Feedback (Click Rings, Drag Vectors, Scroll Pulses)
+                ForEach(overlay.activeEffects) { effect in
+                    switch effect.kind {
+                    case .clickRipple(let at, let count, let isRightClick):
+                        if orchestrator.pointerStyle == .skydiveVirtual || orchestrator.actionSpeed == .deliberate {
+                            let pt = denormalize(at, in: size)
+                            let tint = isRightClick ? DesignTokens.Colors.stateWarn : DesignTokens.Colors.clickRing
+                            SkydiveClickRingView(maxDiameter: count > 1 ? 42 : 34, tint: tint)
+                                .position(pt)
                         }
+
+                    case .dragVector(let from, let to):
+                        DragVectorOverlayLayer(
+                            from: denormalize(from, in: size),
+                            to: denormalize(to, in: size)
+                        )
+
+                    case .scrollPulse(let at, let direction):
+                        ScrollPulseBadge(direction: direction)
+                            .position(denormalize(at, in: size))
+                            .transition(.opacity.combined(with: .scale(scale: 0.85)))
+
+                    case .cursorMove, .keycapHUD, .yieldedToast, .abortFlash:
+                        EmptyView()
                     }
                 }
 
-                // 9. Near-cursor Yield Toast (`已交还控制权`)
+                // 9. Dedicated Skydive Virtual Pointer Dart (`ghostCursorNormalized` + `ghostCursorVisible`)
+                if shouldRenderVirtualCursor, let ghostPt = overlay.ghostCursorNormalized {
+                    let screenPt = denormalize(ghostPt, in: size)
+                    SkydiveVirtualCursorView(
+                        size: CGSize(width: 20, height: 22),
+                        clickToken: virtualCursorClickToken,
+                        alignTipToPosition: true
+                    )
+                    .position(screenPt)
+                    .animation(.spring(response: 0.16, dampingFraction: 0.86), value: ghostPt)
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                }
+
+                // 10. Keycap HUD pill when agent sends hotkeys or text actions
+                if let keycap = latestKeycapEffect, (!keycap.keys.isEmpty || !(keycap.preview ?? "").isEmpty) {
+                    KeycapHUDToastPill(keys: keycap.keys, typedPreview: keycap.preview)
+                        .id(keycap.id)
+                        .position(x: size.width / 2, y: max(84, size.height - 92))
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+
+                // 11. Near-cursor Yield Toast (`You have control`)
                 if let toastPoint = overlay.yieldedToastPoint {
                     let local = convertDisplayPoint(toastPoint, displayBounds: overlay.displayBounds, canvasSize: size)
                     let clampedX = min(max(local.x + 64, 96), max(96, size.width - 96))
@@ -130,7 +190,7 @@ public struct SpatialOverlayView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.90)))
                 }
 
-                // 10. Brief non-intrusive Stopped pill on Esc×2 abort (`已停止`)
+                // 12. Brief non-intrusive Stopped pill on Esc×2 abort (`Stopped`)
                 if overlay.isAbortFlashing {
                     SkydiveAbortToastPill()
                         .position(x: size.width / 2, y: max(84, size.height - 84))
@@ -139,6 +199,11 @@ public struct SpatialOverlayView: View {
             }
             .frame(width: size.width, height: size.height)
             .allowsHitTesting(renderInteractiveCardsInline)
+        }
+        .onChange(of: latestClickEffectID) { _, newID in
+            if newID != nil {
+                virtualCursorClickToken &+= 1
+            }
         }
         .ignoresSafeArea()
     }
@@ -176,7 +241,7 @@ public struct SpatialOverlayView: View {
     }
 }
 
-// MARK: - Signature Skydive Floating Streaming Text Card (v1_ps_03..08, v2_mail_cards, v2_recipe_card)
+// MARK: - Signature Skydive Frosted Glass Floating Streaming Text Card (`glass annotations`)
 
 public struct SkydiveTextCardView: View {
     public let card: OverlayTextCard
@@ -185,6 +250,10 @@ public struct SkydiveTextCardView: View {
     public let onDismiss: (() -> Void)?
 
     @State private var isHovered: Bool = false
+
+    private static let neutralGlassHexes: Set<String> = [
+        "#FFFFFF", "#F8FAFC", "#141416", "#111318", "#181A1F", "#1A1B1E", "#1A1C22"
+    ]
 
     public init(
         card: OverlayTextCard,
@@ -198,13 +267,13 @@ public struct SkydiveTextCardView: View {
         self.onDismiss = onDismiss
     }
 
-    private var fillColor: Color {
+    private var isCustomColor: Bool {
+        !Self.neutralGlassHexes.contains(card.backgroundColorHex.uppercased())
+    }
+
+    private var baseFillColor: Color {
         let rgba = OverlayColorResolver.rgba(from: card.backgroundColorHex)
-        // Frosted translucency for default white/dark cards; vivid crisp fill for user-customized colors (like green)
-        let isDefaultLight = card.backgroundColorHex.uppercased() == "#FFFFFF" || card.backgroundColorHex.uppercased() == "#F8FAFC"
-        let isDefaultDark = card.backgroundColorHex.uppercased() == "#141416" || card.backgroundColorHex.uppercased() == "#111318" || card.backgroundColorHex.uppercased() == "#181A1F"
-        let opacity = (isDefaultLight || isDefaultDark) ? 0.93 : 0.96
-        return Color(red: rgba.red, green: rgba.green, blue: rgba.blue).opacity(opacity)
+        return Color(red: rgba.red, green: rgba.green, blue: rgba.blue)
     }
 
     private var inkColor: Color {
@@ -214,25 +283,26 @@ public struct SkydiveTextCardView: View {
 
     private var borderColor: Color {
         let bg = OverlayColorResolver.rgba(from: card.backgroundColorHex)
-        return bg.isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.16)
+        if isCustomColor {
+            return bg.isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.22)
+        }
+        return bg.isLight ? Color.white.opacity(0.68) : Color.white.opacity(0.18)
     }
 
     public var body: some View {
         let fontSize = CGFloat(card.fontSize)
         ZStack(alignment: .topLeading) {
-            // Card body with inline trailing solid circular streaming dot `●`
+            // Card body with true frosted translucent glass backdrop (`glassCardSurface`) + inline streaming dot `●`
             cardTextContent(fontSize: fontSize)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 14)
                 .frame(minWidth: 120, maxWidth: maxWidth, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
-                .background(
-                    RoundedRectangle(cornerRadius: DesignTokens.Geometry.cardCornerRadius, style: .continuous)
-                        .fill(fillColor)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: DesignTokens.Geometry.cardCornerRadius, style: .continuous)
-                        .strokeBorder(borderColor, lineWidth: 1)
+                .glassCardSurface(
+                    cornerRadius: DesignTokens.Geometry.cardCornerRadius,
+                    fillColor: baseFillColor,
+                    borderColor: borderColor,
+                    isCustomColor: isCustomColor
                 )
                 .overlay {
                     if card.didResize {
@@ -240,7 +310,7 @@ public struct SkydiveTextCardView: View {
                             .transition(.opacity)
                     }
                 }
-                .shadow(color: DesignTokens.Colors.cardShadow, radius: 18, x: 0, y: 8)
+                .shadow(color: DesignTokens.Colors.cardShadow, radius: 20, x: 0, y: 8)
                 .animation(DesignTokens.Motion.springSnappy, value: card.backgroundColorHex)
                 .animation(DesignTokens.Motion.springSnappy, value: card.fontSize)
                 .animation(.easeOut(duration: 0.22), value: card.didResize)
@@ -260,6 +330,7 @@ public struct SkydiveTextCardView: View {
                 .offset(x: -8, y: -8)
                 .opacity(isHovered ? 1.0 : 0.0)
                 .scaleEffect(isHovered ? 1.0 : 0.85)
+                .allowsHitTesting(isHovered)
                 .animation(.easeOut(duration: 0.14), value: isHovered)
                 .help(L10n.t("关闭卡片", "Dismiss card"))
             }
@@ -287,7 +358,7 @@ public struct SkydiveTextCardView: View {
     }
 }
 
-// MARK: - Signature Skydive Visual Checklist Card (Animated Hand-Drawn Green Checkmarks ✓)
+// MARK: - Signature Skydive Frosted Glass Visual Checklist Card (Animated Hand-Drawn Green Checkmarks ✓)
 
 public struct SkydiveChecklistCardView: View {
     public let checklist: OverlayChecklist
@@ -312,7 +383,7 @@ public struct SkydiveChecklistCardView: View {
                 if !checklist.title.isEmpty {
                     Text(checklist.title)
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.07, green: 0.09, blue: 0.14))
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -324,15 +395,13 @@ public struct SkydiveChecklistCardView: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 15)
             .frame(minWidth: 220, maxWidth: 320, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: DesignTokens.Geometry.cardCornerRadius, style: .continuous)
-                    .fill(Color.white.opacity(0.94))
+            .glassCardSurface(
+                cornerRadius: DesignTokens.Geometry.cardCornerRadius,
+                fillColor: DesignTokens.Colors.glassCardTint,
+                borderColor: DesignTokens.Colors.glassCardRim,
+                isCustomColor: false
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignTokens.Geometry.cardCornerRadius, style: .continuous)
-                    .strokeBorder(Color.black.opacity(0.08), lineWidth: 1)
-            )
-            .shadow(color: DesignTokens.Colors.cardShadow, radius: 18, x: 0, y: 8)
+            .shadow(color: DesignTokens.Colors.cardShadow, radius: 20, x: 0, y: 8)
 
             if let onDismiss, alwaysShowCloseOnHover {
                 Button(action: onDismiss) {
@@ -348,6 +417,7 @@ public struct SkydiveChecklistCardView: View {
                 .offset(x: -8, y: -8)
                 .opacity(isHovered ? 1.0 : 0.0)
                 .scaleEffect(isHovered ? 1.0 : 0.85)
+                .allowsHitTesting(isHovered)
                 .animation(.easeOut(duration: 0.14), value: isHovered)
                 .help(L10n.t("关闭清单", "Dismiss checklist"))
             }
@@ -365,7 +435,9 @@ private struct ChecklistRowItemView: View {
             ZStack {
                 Circle()
                     .strokeBorder(
-                        item.isChecked ? DesignTokens.Colors.stateGreenCheck.opacity(0.35) : Color.black.opacity(0.20),
+                        item.isChecked
+                            ? DesignTokens.Colors.stateGreenCheck.opacity(0.40)
+                            : DesignTokens.Colors.textPrimary.opacity(0.22),
                         lineWidth: 1.5
                     )
                     .background(
@@ -384,7 +456,7 @@ private struct ChecklistRowItemView: View {
                 } else {
                     Text("\(item.index + 1)")
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color.black.opacity(0.45))
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
             }
             .padding(.top, 1)
@@ -393,8 +465,8 @@ private struct ChecklistRowItemView: View {
                 .font(.system(size: 14, weight: item.isChecked ? .medium : .regular))
                 .foregroundStyle(
                     item.isChecked
-                        ? Color(red: 0.08, green: 0.10, blue: 0.14).opacity(0.62)
-                        : Color(red: 0.08, green: 0.10, blue: 0.14)
+                        ? DesignTokens.Colors.textSecondary
+                        : DesignTokens.Colors.textPrimary
                 )
                 .strikethrough(item.isChecked, color: DesignTokens.Colors.stateGreenCheck.opacity(0.55))
                 .fixedSize(horizontal: false, vertical: true)
@@ -414,6 +486,87 @@ private struct ChecklistRowItemView: View {
                 checkProgress = 0
             }
         }
+    }
+}
+
+// MARK: - Transient Desktop Action Overlays (Drag Vector, Scroll Pulse, Keycap HUD)
+
+private struct DragVectorOverlayLayer: View {
+    let from: CGPoint
+    let to: CGPoint
+    @State private var progress: CGFloat = 0
+
+    var body: some View {
+        ZStack {
+            SkydivePointerArrowShape(from: from, to: to, curved: false)
+                .trim(from: 0, to: progress)
+                .stroke(
+                    DesignTokens.Colors.clickRing.opacity(0.85),
+                    style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round, dash: [6, 5])
+                )
+                .shadow(color: DesignTokens.Colors.clickRing.opacity(0.35), radius: 6)
+
+            Circle()
+                .fill(DesignTokens.Colors.clickRing)
+                .frame(width: 8, height: 8)
+                .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                .position(from)
+        }
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.28)) {
+                progress = 1.0
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private struct ScrollPulseBadge: View {
+    let direction: ScrollDirection
+
+    private var arrowSymbol: String {
+        switch direction {
+        case .up: return "chevron.up"
+        case .down: return "chevron.down"
+        case .left: return "chevron.left"
+        case .right: return "chevron.right"
+        }
+    }
+
+    var body: some View {
+        Image(systemName: arrowSymbol)
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(Color.white)
+            .frame(width: 28, height: 28)
+            .background(Circle().fill(DesignTokens.Colors.safetyPopoverBg.opacity(0.84)))
+            .overlay(Circle().strokeBorder(DesignTokens.Colors.clickRing.opacity(0.55), lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.25), radius: 8, x: 0, y: 3)
+            .allowsHitTesting(false)
+    }
+}
+
+private struct KeycapHUDToastPill: View {
+    let keys: [String]
+    let typedPreview: String?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(KeyGlyphFormatter.symbols(for: keys).enumerated()), id: \.offset) { _, sym in
+                KeycapChip(sym, accent: .white, compact: true)
+            }
+            if let preview = typedPreview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
+                Text(preview.count > 28 ? String(preview.prefix(27)) + "…" : preview)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.92))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 32)
+        .background(Capsule().fill(DesignTokens.Colors.safetyPopoverBg.opacity(0.90)))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.30), radius: 12, x: 0, y: 4)
+        .allowsHitTesting(false)
     }
 }
 
@@ -667,7 +820,7 @@ private struct SkydiveSketchLayer: View {
                     style: StrokeStyle(lineWidth: 3.0, lineCap: .round, lineJoin: .round)
                 )
 
-            // Live circular drawing-tip dot (exact Skydive Photo Booth / Illustrator sketch look!)
+            // Live circular drawing-tip dot
             if let tip = tipPoint, sketch.isDrawing || drawProgress < 0.99 {
                 Circle()
                     .fill(strokeColor)
@@ -716,7 +869,7 @@ private struct SkydiveBadgeLabelView: View {
     }
 }
 
-/// Fixed compact callout pill (`.fixedSize(horizontal: true, vertical: false)` so short text NEVER stretches to 200pt!).
+/// Fixed compact callout pill (`.fixedSize(horizontal: true, vertical: false)` so short text NEVER stretches).
 private struct CompactCalloutPill: View {
     let text: String
     let accent: Color

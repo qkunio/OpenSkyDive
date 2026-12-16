@@ -1,20 +1,23 @@
 import AppKit
+import CoreGraphics
 import SwiftUI
 
-/// Borderless floating HUD panel hosting OpenAI Skydive's dual-mode HUD (`Talk or type` bar <-> `Cloud-Orb + Status Pill`).
-/// - Keeps default `sharingType = .readOnly` (never `.none`) so macOS screenshots capture the HUD cleanly while
-///   `ScreenCaptureService` excludes our own PID via `SCContentFilter`.
+/// Borderless non-activating floating HUD panel hosting OpenAI Skydive's 3-state HUD
+/// (`Control computer` idle bar <-> `Talk or type` voice bar <-> `Cloud-Orb + Status Pill`).
+/// - Sets `becomesKeyOnlyIfNeeded = true` so clicking Orb, Waveform, Stop, Fold, or Minimize NEVER steals focus
+///   or activates `OpenSkyDive`.
+/// - Captures `previouslyActiveApp` (ignoring self) and restores focus via `restorePreviousAppFocus()` upon command
+///   submission, `Esc` unfocus, or desktop actuation under `KeepFocusMode != .always`.
+/// - Dynamically tracks the active display under the HUD/cursor (`currentDisplayID()`, `onActiveDisplayChanged`).
+/// - Keeps default `sharingType = .readOnly` so screenshots capture the HUD cleanly while `ScreenCaptureService`
+///   excludes our own PID via `SCContentFilter`.
 /// - Strictly constrains `panel.frame.maxY <= safeTopBoundary - topScreenMargin` so the HUD NEVER overlaps
 ///   the macOS menu bar or MacBook Air/Pro display notch.
-/// - Dynamically resizes to exact SwiftUI content dimensions while ALWAYS pinning the top edge (`maxY`) so
-///   expanding content (Welcome Card, status sub-pill, error banner) grows strictly downward with zero clipping.
-/// - Uses `NSWindowDelegate` (`windowDidMove`) with drag-end detection to snap cleanly to Top-Left / Top-Center / Top-Right.
-/// - Activates the app properly when focusing text input or summoning via `⌃Space` so typing works on the very first keystroke.
 @MainActor
 public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
     public enum LayoutMetrics {
-        /// Modest top padding inside the transparent NSPanel. Shadows fall downward (`y: +8`), so `8pt`
-        /// clears the hover `×` button (`y: -5`) while placing the visible blue bar `4 + 8 = 12pt`
+        /// Modest top padding inside the transparent NSPanel. Shadows fall downward (`y: +8..10`), so `8pt`
+        /// clears the hover `×` button (`y: -5`) while placing the visible bar `4 + 8 = 12pt`
         /// cleanly beneath the macOS menu bar & notch.
         public static let topPadding: CGFloat = 8
         public static let bottomPadding: CGFloat = 24
@@ -37,16 +40,22 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
     public var allowsKeyInput: Bool = true
     public private(set) var currentAnchor: DockAnchor = .topCenter
     public var onWindowDidCloseOrHide: (() -> Void)?
+    public var onActiveDisplayChanged: ((CGDirectDisplayID) -> Void)?
 
+    private weak var previouslyActiveApp: NSRunningApplication?
     private var hostingView: NSHostingView<AnyView>?
     private var programmaticMoveCount: Int = 0
     private var isResizingInProgress: Bool = false
     private var lastRequestedContentSize: CGSize = .zero
+    private var lastReportedDisplayID: CGDirectDisplayID = 0
     private var dragSnapTask: Task<Void, Never>?
 
+    nonisolated(unsafe) private var screenObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var workspaceAppObserver: NSObjectProtocol?
+
     public init<Content: View>(rootView: Content) {
-        let initialWidth = DesignTokens.Geometry.expandedBarWidth + LayoutMetrics.horizontalPadding * 2
-        let initialHeight = DesignTokens.Geometry.expandedBarHeight + LayoutMetrics.topPadding + LayoutMetrics.bottomPadding
+        let initialWidth = DesignTokens.Geometry.idleBarWidth + LayoutMetrics.horizontalPadding * 2
+        let initialHeight = DesignTokens.Geometry.compactBarHeight + LayoutMetrics.topPadding + LayoutMetrics.bottomPadding
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: initialWidth, height: initialHeight),
             styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
@@ -56,18 +65,20 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
 
         configureWindowProperties()
         delegate = self
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleScreenParametersDidChange(_:)),
-            name: NSApplication.didChangeScreenParametersNotification,
-            object: nil
-        )
+        capturePreviouslyActiveAppIfNeeded()
+        installObservers()
         setRootView(rootView)
-        snapToAnchor(.topCenter, animated: false)
+        snapToAnchor(.topCenter, on: screenContainingCursor(), animated: false)
     }
 
     deinit {
         dragSnapTask?.cancel()
+        if let observer = screenObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let appObserver = workspaceAppObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(appObserver)
+        }
     }
 
     private func configureWindowProperties() {
@@ -78,7 +89,8 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
         isMovableByWindowBackground = true
         hidesOnDeactivate = false
         isFloatingPanel = true
-        becomesKeyOnlyIfNeeded = false
+        // Non-activating click behavior: clicking Orb, Waveform, Stop, Fold, or Minimize NEVER steals app focus!
+        becomesKeyOnlyIfNeeded = true
         acceptsMouseMovedEvents = true
         // Floats above SpatialOverlayPanel (.screenSaver) & InteractiveOverlayCardPanel (.screenSaver + 1),
         // while staying strictly below screen.visibleFrame.maxY so it NEVER fights the macOS menu bar or notch.
@@ -91,6 +103,32 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
         ]
         // Keep default `sharingType = .readOnly` so Cmd+Shift+4 and QA verification screenshots see the HUD cleanly.
         sharingType = .readOnly
+    }
+
+    private func installObservers() {
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleScreenParametersDidChange()
+            }
+        }
+
+        workspaceAppObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let activatedApp = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            Task { @MainActor [weak self] in
+                guard let self, let app = activatedApp else { return }
+                if app.bundleIdentifier != Bundle.main.bundleIdentifier {
+                    self.previouslyActiveApp = app
+                }
+            }
+        }
     }
 
     public func setRootView<Content: View>(_ view: Content) {
@@ -121,19 +159,51 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
         clampedToScreen(frameRect, on: screen)
     }
 
-    /// Explicitly activates the application and promotes the HUD panel to key window so text fields accept the very first keystroke.
+    // MARK: - Focus Management & Non-Intrusive Activation
+
+    private func capturePreviouslyActiveAppIfNeeded() {
+        guard let frontmost = NSWorkspace.shared.frontmostApplication,
+              frontmost.bundleIdentifier != Bundle.main.bundleIdentifier else {
+            return
+        }
+        previouslyActiveApp = frontmost
+    }
+
+    /// Explicitly activates the panel for text entry while preserving the previously active macOS application
+    /// so focus can be restored cleanly once the user submits a command or desktop actuation begins.
     public func activateForTextInput() {
+        capturePreviouslyActiveAppIfNeeded()
         allowsKeyInput = true
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         makeKeyAndOrderFront(nil)
     }
 
+    /// Yields text focus and re-activates the previously focused macOS application without hiding the floating HUD.
+    public func restorePreviousAppFocus(force: Bool = false) {
+        guard force || isKeyWindow || NSApp.isActive else { return }
+        makeFirstResponder(nil)
+        resignKey()
+
+        if let prev = previouslyActiveApp,
+           !prev.isTerminated,
+           prev.bundleIdentifier != Bundle.main.bundleIdentifier {
+            prev.activate()
+        } else {
+            NSApp.deactivate()
+        }
+
+        if isVisible {
+            orderFrontRegardless()
+        }
+    }
+
     public func presentAndFocus(focusTextInput: Bool = true) {
-        // Re-measure SwiftUI content BEFORE anchoring so state changes while hidden (e.g. Welcome Card after onboarding)
-        // never present with a stale clipped panel height.
+        capturePreviouslyActiveAppIfNeeded()
+        // Re-measure SwiftUI content BEFORE anchoring so state changes while hidden never clip.
         updateSizeFittingContent(animated: false)
         if !isVisible {
-            snapToAnchor(currentAnchor == .custom ? .topCenter : currentAnchor, animated: false)
+            let targetScreen = screenContainingCursor() ?? preferredScreen(for: frame)
+            snapToAnchor(currentAnchor == .custom ? .topCenter : currentAnchor, on: targetScreen, animated: false)
         } else {
             let clamped = clampedToScreen(frame)
             if clamped != frame {
@@ -145,6 +215,7 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
         } else {
             orderFrontRegardless()
         }
+        notifyActiveDisplayIfChanged()
         // Catch any deferred SwiftUI Observation layout update right after ordering onto screen.
         Task { @MainActor [weak self] in
             self?.updateSizeFittingContent(animated: false)
@@ -152,7 +223,11 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
     }
 
     public func minimize() {
+        let hadFocus = isKeyWindow || NSApp.isActive
         orderOut(nil)
+        if hadFocus {
+            restorePreviousAppFocus(force: true)
+        }
         onWindowDidCloseOrHide?()
     }
 
@@ -164,9 +239,40 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
         }
     }
 
+    // MARK: - Dynamic Active Display Tracking
+
+    public func currentDisplayID() -> CGDirectDisplayID {
+        if let screen = preferredScreen(for: frame),
+           let displayID = Self.displayID(for: screen) {
+            return displayID
+        }
+        if let cursorScreen = screenContainingCursor(),
+           let displayID = Self.displayID(for: cursorScreen) {
+            return displayID
+        }
+        return CGMainDisplayID()
+    }
+
+    public static func displayID(for screen: NSScreen) -> CGDirectDisplayID? {
+        guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            return nil
+        }
+        let id = CGDirectDisplayID(num.uint32Value)
+        return id != 0 ? id : nil
+    }
+
+    private func notifyActiveDisplayIfChanged() {
+        let displayID = currentDisplayID()
+        guard displayID != 0, displayID != lastReportedDisplayID else { return }
+        lastReportedDisplayID = displayID
+        onActiveDisplayChanged?(displayID)
+    }
+
+    // MARK: - Top-Pinned Dynamic Sizing & Snapping
+
     /// Resizes the panel to `targetSize` while strictly pinning the TOP edge (`maxY`), so growing
-    /// content (Welcome Card, status sub-pill, error banner) ALWAYS expands downward and NEVER
-    /// pushes the HUD bar up into the macOS menu bar or display notch.
+    /// content (Welcome Card, live captions, transcript drawer, error pill) ALWAYS expands downward
+    /// and NEVER pushes the HUD bar up into the macOS menu bar or display notch.
     public func resizeKeepingTopPinned(to targetSize: CGSize, animated: Bool = false) {
         guard !isResizingInProgress else { return }
         let newWidth = ceil(targetSize.width)
@@ -257,6 +363,7 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
         currentAnchor = anchor
         let target = clampedToScreen(candidate, on: screen)
         applyFrame(target, animated: animated, duration: 0.24)
+        notifyActiveDisplayIfChanged()
     }
 
     // MARK: - Frame Application & Screen Geometry
@@ -280,13 +387,18 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
         }
     }
 
+    private func screenContainingCursor() -> NSScreen? {
+        let mouseLocation = NSEvent.mouseLocation
+        return NSScreen.screens.first { $0.frame.contains(mouseLocation) }
+    }
+
     private func preferredScreen(for rect: NSRect, explicit: NSScreen? = nil) -> NSScreen? {
         if let explicit { return explicit }
         let center = NSPoint(x: rect.midX, y: rect.midY)
         if let match = NSScreen.screens.first(where: { $0.frame.contains(center) }) {
             return match
         }
-        return self.screen ?? NSScreen.main ?? NSScreen.screens.first
+        return self.screen ?? screenContainingCursor() ?? NSScreen.main ?? NSScreen.screens.first
     }
 
     /// Exact Y coordinate of the bottom edge of the menu bar / display notch (whichever is lower).
@@ -324,7 +436,7 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
         }
     }
 
-    @objc private func handleScreenParametersDidChange(_ notification: Notification) {
+    private func handleScreenParametersDidChange() {
         if currentAnchor != .custom {
             snapToAnchor(currentAnchor, animated: false)
         } else {
@@ -333,11 +445,13 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
                 applyFrame(clamped, animated: false)
             }
         }
+        notifyActiveDisplayIfChanged()
     }
 
-    // MARK: - NSWindowDelegate (Reliable Drag-End Snapping)
+    // MARK: - NSWindowDelegate (Reliable Drag-End Snapping & Multi-Display Tracking)
 
     public func windowDidMove(_ notification: Notification) {
+        notifyActiveDisplayIfChanged()
         guard programmaticMoveCount == 0 else { return }
         dragSnapTask?.cancel()
         dragSnapTask = Task { @MainActor [weak self] in
@@ -392,6 +506,7 @@ public final class FloatingHUDPanel: NSPanel, NSWindowDelegate {
             if clamped != frame {
                 applyFrame(clamped, animated: true, duration: 0.2)
             }
+            notifyActiveDisplayIfChanged()
         }
     }
 
