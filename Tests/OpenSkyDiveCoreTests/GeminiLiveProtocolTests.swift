@@ -11,16 +11,18 @@ struct GeminiLiveProtocolTests {
         return try #require(obj as? [String: Any])
     }
 
-    @Test("BidiGenerateContentSetup encodes exact Gemini 4 Live schema for Fastest (MINIMAL) unified Act mode with 28 tools & customInstructions")
+    @Test("BidiGenerateContentSetup encodes exact Gemini 4 Live schema for Fastest (MINIMAL) unified Act mode with 34 tools, tuned VAD, & proactiveVideo default false")
     func setupMessageFastestUnifiedAct() throws {
         let config = GeminiLiveSessionConfig(
             mode: .act,
             reasoningTier: .fastest,
             voice: .kore,
             responseStyle: .cardsAndVoice,
-            customInstructions: "Use Apple Mail for email. Always ask before sending.",
-            proactiveVideo: true
+            customInstructions: "Use Apple Mail for email. Always ask before sending."
         )
+        #expect(config.proactiveVideo == false)
+        #expect(config.vadPrefixPaddingMs == 250)
+        #expect(config.vadSilenceDurationMs == 750)
         let message = config.makeSetupMessage()
         let root = try encodeToDictionary(message)
 
@@ -41,38 +43,52 @@ struct GeminiLiveProtocolTests {
         let prebuilt = try #require(voiceCfg["prebuiltVoiceConfig"] as? [String: Any])
         #expect(prebuilt["voiceName"] as? String == "Kore")
 
-        // Custom instructions injected into systemInstruction (bilingual-safe)
+        // Custom instructions & native macOS tools injected into systemInstruction
         let sysInst = try #require(setup["systemInstruction"] as? [String: Any])
         let sysParts = try #require(sysInst["parts"] as? [[String: Any]])
         let promptText = try #require(sysParts.first?["text"] as? String)
         #expect(promptText.contains("Use Apple Mail for email. Always ask before sending."))
         #expect(promptText.contains("overlay_text_card"))
+        #expect(promptText.contains("open_application"))
         #expect(promptText.contains("request_confirmation"))
 
         // Explicit bilingual SystemPrompts checks (zero global state mutation)
         let zhPrompt = SystemPrompts.instruction(for: .act, tier: .fastest, responseStyle: .cardsAndVoice, customInstructions: "优先使用苹果邮件", language: .zh)
         #expect(zhPrompt.contains("简体中文"))
         #expect(zhPrompt.contains("优先使用苹果邮件"))
+        #expect(zhPrompt.contains("open_application"))
         let enPrompt = SystemPrompts.instruction(for: .act, tier: .fastest, responseStyle: .cardsOnly, customInstructions: "Use Apple Mail", language: .en)
         #expect(enPrompt.contains("Visual Cards Only"))
         #expect(enPrompt.contains("Use Apple Mail"))
 
-        // Proactivity, compression, session resumption & transcriptions must be present
+        // Tuned VAD parameters
+        let rtInputCfg = try #require(setup["realtimeInputConfig"] as? [String: Any])
+        let autoVAD = try #require(rtInputCfg["automaticActivityDetection"] as? [String: Any])
+        #expect(autoVAD["prefixPaddingMs"] as? Int == 250)
+        #expect(autoVAD["silenceDurationMs"] as? Int == 750)
+
+        // Proactivity (proactiveVideo defaults false!), compression, session resumption & transcriptions
         let proactivity = try #require(setup["proactivity"] as? [String: Any])
         #expect(proactivity["proactiveAudio"] as? Bool == true)
-        #expect(proactivity["proactiveVideo"] as? Bool == true)
+        #expect(proactivity["proactiveVideo"] as? Bool == false)
         #expect(setup["contextWindowCompression"] != nil)
         #expect(setup["sessionResumption"] != nil)
         #expect(setup["inputAudioTranscription"] != nil)
         #expect(setup["outputAudioTranscription"] != nil)
 
-        // Unified Tools: 16 desktop CU + 8 Skydive overlays + 2 camera + 2 HITL = 28 functionDeclarations, no take_screenshot
+        // Unified Tools: 16 desktop CU + 6 native macOS + 8 Skydive overlays + 2 camera + 2 HITL = 34 declarations
         let tools = try #require(setup["tools"] as? [[String: Any]])
         #expect(tools.count == 1)
         let decls = try #require(tools[0]["functionDeclarations"] as? [[String: Any]])
-        #expect(decls.count == 28)
+        #expect(decls.count == 34)
         let declNames = Set(decls.compactMap { $0["name"] as? String })
         #expect(!declNames.contains("take_screenshot"))
+        #expect(declNames.contains("open_application"))
+        #expect(declNames.contains("get_active_window_context"))
+        #expect(declNames.contains("clipboard_get"))
+        #expect(declNames.contains("clipboard_set"))
+        #expect(declNames.contains("run_applescript"))
+        #expect(declNames.contains("run_shortcut"))
         #expect(declNames.contains("overlay_text_card"))
         #expect(declNames.contains("overlay_arrow"))
         #expect(declNames.contains("overlay_circle_highlight"))
@@ -87,38 +103,35 @@ struct GeminiLiveProtocolTests {
         #expect(declNames.contains("yield_to_user"))
     }
 
-    @Test("BidiGenerateContentSetup encodes Default (LOW) and Native CU (ENVIRONMENT_DESKTOP) ModelSpeed tiers cleanly")
-    func setupMessageDefaultAndNativeCU() throws {
-        // Default tier -> LOW thinking + 28 unified declarations
+    @Test("BidiGenerateContentSetup encodes Default (LOW) and Fastest (MINIMAL) ModelSpeed tiers cleanly without unsupported nativeCU")
+    func setupMessageDefaultAndFastestTiers() throws {
+        #expect(ModelSpeed.allCases == [.default, .fastest])
+
+        // Default tier -> LOW thinking + 34 unified declarations + opt-in proactiveVideo
         let defaultConfig = GeminiLiveSessionConfig(
             mode: .act,
             reasoningTier: .default,
             voice: .zephyr,
             responseStyle: .cardsOnly,
-            customInstructions: "Prefer Dark Mode."
+            customInstructions: "Prefer Dark Mode.",
+            proactiveVideo: true
         )
         let defaultRoot = try encodeToDictionary(defaultConfig.makeSetupMessage())
         let defaultSetup = try #require(defaultRoot["setup"] as? [String: Any])
         let defaultGen = try #require(defaultSetup["generationConfig"] as? [String: Any])
         let defaultThinking = try #require(defaultGen["thinkingConfig"] as? [String: Any])
         #expect(defaultThinking["thinkingLevel"] as? String == "LOW")
+        let defaultProactivity = try #require(defaultSetup["proactivity"] as? [String: Any])
+        #expect(defaultProactivity["proactiveVideo"] as? Bool == true)
         let defaultSys = try #require(defaultSetup["systemInstruction"] as? [String: Any])
         let defaultParts = try #require(defaultSys["parts"] as? [[String: Any]])
         let defaultPrompt = try #require(defaultParts.first?["text"] as? String)
         #expect(defaultPrompt.contains("Visual Cards Only") || defaultPrompt.contains("仅画面卡片"))
         #expect(defaultPrompt.contains("Prefer Dark Mode."))
-
-        // Native CU tier -> LOW thinking + built-in ENVIRONMENT_DESKTOP
-        let nativeConfig = GeminiLiveSessionConfig(mode: .act, reasoningTier: .nativeCU, voice: .puck)
-        let nativeRoot = try encodeToDictionary(nativeConfig.makeSetupMessage())
-        let nativeSetup = try #require(nativeRoot["setup"] as? [String: Any])
-        let nativeGen = try #require(nativeSetup["generationConfig"] as? [String: Any])
-        let nativeThinking = try #require(nativeGen["thinkingConfig"] as? [String: Any])
-        #expect(nativeThinking["thinkingLevel"] as? String == "LOW")
-
-        let tools = try #require(nativeSetup["tools"] as? [[String: Any]])
-        let cu = try #require(tools[0]["computerUse"] as? [String: Any])
-        #expect(cu["environment"] as? String == "ENVIRONMENT_DESKTOP")
+        let tools = try #require(defaultSetup["tools"] as? [[String: Any]])
+        #expect(tools[0]["computerUse"] == nil)
+        let decls = try #require(tools[0]["functionDeclarations"] as? [[String: Any]])
+        #expect(decls.count == 34)
     }
 
     @Test("realtimeInput encodes audio, video, text, and audioStreamEnd without deprecated mediaChunks")
@@ -155,14 +168,12 @@ struct GeminiLiveProtocolTests {
         #expect(endRT["audioStreamEnd"] as? Bool == true)
     }
 
-    @Test("toolResponse includes scheduling in Fastest (MINIMAL), omits scheduling in Default/NativeCU (LOW), and encodes multimodal JPEG parts")
+    @Test("toolResponse includes scheduling in Fastest (MINIMAL), omits scheduling in Default (LOW), and encodes multimodal JPEG parts")
     func toolResponseSchedulingAndMultimodalParts() throws {
         #expect(ModelSpeed.fastest.supportsToolResponseScheduling == true)
         #expect(ModelSpeed.default.supportsToolResponseScheduling == false)
-        #expect(ModelSpeed.nativeCU.supportsToolResponseScheduling == false)
         #expect(ModelSpeed.fastest.usesInteractionStatusLifecycle == false)
         #expect(ModelSpeed.default.usesInteractionStatusLifecycle == true)
-        #expect(ModelSpeed.nativeCU.usesInteractionStatusLifecycle == true)
 
         let postActionJPEG = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0xFF, 0xD9])
         let part = GeminiFunctionResponsePart(
@@ -309,5 +320,62 @@ struct GeminiLiveProtocolTests {
         #expect(miscMsg.goAway?.timeLeft == "45s")
         #expect(miscMsg.sessionResumptionUpdate?.newHandle == "h_abc")
         #expect(miscMsg.sessionResumptionUpdate?.resumable == true)
+    }
+
+    @Test("Resiliently decodes unknown GeminiInteractionStatus values and server error envelopes without dropping the frame")
+    func resilientInteractionStatusAndErrorDecoding() throws {
+        let decoder = JSONDecoder()
+
+        let futureStatusJSON = #"""
+        {
+          "serverContent": {
+            "turnComplete": false,
+            "interactionStatus": "PAUSED_BY_SERVER_V2",
+            "modelTurn": {
+              "parts": [
+                { "text": "thinking internally", "thought": true },
+                { "text": "Opening Finder now.", "thought": false }
+              ]
+            }
+          }
+        }
+        """#
+        let msg = try decoder.decode(BidiServerMessage.self, from: Data(futureStatusJSON.utf8))
+        #expect(msg.serverContent?.interactionStatus == .unknown("PAUSED_BY_SERVER_V2"))
+        let parts = try #require(msg.serverContent?.modelTurn?.parts)
+        #expect(parts.count == 2)
+        #expect(parts[0].thought == true)
+        #expect(parts[1].thought == false)
+        #expect(parts[1].text == "Opening Finder now.")
+
+        let errorJSON = #"{"error":{"code":429,"message":"Resource exhausted","status":"RESOURCE_EXHAUSTED"}}"#
+        let errMsg = try decoder.decode(BidiServerMessage.self, from: Data(errorJSON.utf8))
+        #expect(errMsg.error?.code == 429)
+        #expect(errMsg.error?.message == "Resource exhausted")
+        #expect(errMsg.error?.status == "RESOURCE_EXHAUSTED")
+    }
+
+    @Test("BoundedFIFOSendBuffer preserves strict FIFO audio order, drops oldest stale media under backpressure, and prioritizes control frames")
+    func boundedFIFOSendBufferOrderingAndBackpressure() {
+        var buffer = BoundedFIFOSendBuffer<String>(maxAudioFrames: 3, maxVideoFrames: 1)
+
+        buffer.enqueue("a1", lane: .audio)
+        buffer.enqueue("a2", lane: .audio)
+        buffer.enqueue("a3", lane: .audio)
+        buffer.enqueue("a4", lane: .audio) // Drops a1 (oldest)
+        buffer.enqueue("v1", lane: .video)
+        buffer.enqueue("v2", lane: .video) // Drops v1 (oldest)
+        buffer.enqueue("ctrl_1", lane: .control)
+        buffer.enqueue("ctrl_2", lane: .control)
+
+        #expect(buffer.droppedAudioCount == 1)
+        #expect(buffer.droppedVideoCount == 1)
+
+        var popped: [String] = []
+        while let next = buffer.popNext() {
+            popped.append(next.payload)
+        }
+        // Control frames first (FIFO), followed by surviving audio (a2, a3, a4) and latest video (v2) in exact FIFO order
+        #expect(popped == ["ctrl_1", "ctrl_2", "a2", "a3", "a4", "v2"])
     }
 }

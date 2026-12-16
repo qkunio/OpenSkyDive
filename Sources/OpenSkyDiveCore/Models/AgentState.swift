@@ -5,6 +5,7 @@ public enum AgentLifecycleState: String, Sendable, Equatable, CaseIterable {
     case idle
     case connecting
     case listening
+    case speaking
     case thinking
     case acting
     case guiding
@@ -17,7 +18,7 @@ public enum AgentLifecycleState: String, Sendable, Equatable, CaseIterable {
         switch self {
         case .idle, .error:
             return false
-        case .connecting, .listening, .thinking, .acting, .guiding, .awaitingConfirmation, .yielded, .aborted:
+        case .connecting, .listening, .speaking, .thinking, .acting, .guiding, .awaitingConfirmation, .yielded, .aborted:
             return true
         }
     }
@@ -27,6 +28,7 @@ public enum AgentLifecycleState: String, Sendable, Equatable, CaseIterable {
         case .idle: return L10n.t("待命", "Ready")
         case .connecting: return L10n.t("连接中…", "Connecting...")
         case .listening: return L10n.t("聆听中", "Listening")
+        case .speaking: return L10n.t("播报中", "Speaking")
         case .thinking: return L10n.t("处理中", "Working")
         case .acting: return L10n.t("处理中", "Working")
         case .guiding: return L10n.t("屏幕引导", "Showing guide")
@@ -38,7 +40,7 @@ public enum AgentLifecycleState: String, Sendable, Equatable, CaseIterable {
     }
 }
 
-/// Unified natural-language mode (`.act` is the Skydive default with BOTH Desktop CU + Spatial Overlays).
+/// Unified natural-language mode (`.act` is the Skydive default with Desktop CU + Native macOS Tools + Spatial Overlays).
 /// `.guide` and `.voice` remain available programmatically for overlay-only or chat-only contexts.
 public enum AgentMode: String, Sendable, Equatable, CaseIterable, Identifiable {
     case act
@@ -48,14 +50,171 @@ public enum AgentMode: String, Sendable, Equatable, CaseIterable, Identifiable {
     public var id: String { rawValue }
 }
 
-/// Top-center floating HUD presentation mode, seamlessly toggled via `⌘D` or Orb/Mic click.
+/// Top-center floating HUD presentation mode, independently foldable without changing mic mute state.
 public enum HUDPresentationMode: String, Sendable, Equatable, CaseIterable, Identifiable {
-    /// Horizontal frosted glass command bar (default on launch & typing).
+    /// Horizontal frosted glass command bar (`Control computer` / `Talk or type`).
     case expandedBar
-    /// Signature 7-lobe glowing Cloud-Orb perched directly atop the frosted status pill.
+    /// Signature glowing Cloud-Orb perched directly atop the frosted status pill.
     case compactOrb
 
     public var id: String { rawValue }
+}
+
+/// Controls whether OpenSkyDive keeps key focus or yields back to the user's active app when acting.
+public enum KeepFocusMode: String, Sendable, Equatable, CaseIterable, Identifiable {
+    case automatic
+    case always
+    case never
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .automatic: return L10n.t("自动", "Automatic")
+        case .always: return L10n.t("始终保持", "Always")
+        case .never: return L10n.t("从不保持", "Never")
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .automatic:
+            return L10n.t("输入指令时聚焦，提交后自动交还焦点给目标应用", "Focuses while typing and yields back when acting on apps")
+        case .always:
+            return L10n.t("保持悬浮栏焦点，方便持续输入后续指令", "Keep typing focus in OpenSkyDive across turns")
+        case .never:
+            return L10n.t("悬浮栏尽量不抢占焦点，完全交由语音操控", "Avoid activating OpenSkyDive unless explicitly clicked")
+        }
+    }
+}
+
+/// Controls whether OpenSkyDive shows its dedicated virtual dart pointer or drives the native cursor visibly.
+public enum PointerStyle: String, Sendable, Equatable, CaseIterable, Identifiable {
+    case skydiveVirtual
+    case systemCursor
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .skydiveVirtual: return L10n.t("Skydive 虚拟指针", "Skydive Pointer")
+        case .systemCursor: return L10n.t("系统光标", "System Cursor")
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .skydiveVirtual:
+            return L10n.t("在屏幕上渲染专用虚拟指示指针与点击环", "Renders Skydive's visual pointer indicator alongside actions")
+        case .systemCursor:
+            return L10n.t("直接以原生 macOS 系统光标平滑移动和点击", "Moves and clicks directly with the native macOS cursor")
+        }
+    }
+}
+
+/// Controls whether microphone streaming is continuously open (full-duplex) or push-to-talk.
+public enum VoiceInputMode: String, Sendable, Equatable, CaseIterable, Identifiable {
+    case alwaysOnDuplex
+    case pushToTalk
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .alwaysOnDuplex: return L10n.t("全双工实时聆听", "Always-On Duplex")
+        case .pushToTalk: return L10n.t("按住说话", "Push-to-Talk")
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .alwaysOnDuplex:
+            return L10n.t("持续开启麦克风，支持随时插话打断与中途转向", "Continuous open mic with instant verbal barge-in")
+        case .pushToTalk:
+            return L10n.t("仅在按住快捷键或按钮时传输语音，零误触发", "Streams microphone only while holding Push-to-Talk")
+        }
+    }
+}
+
+/// Actionable recovery destination attached to non-fatal status banners.
+public enum NoticeRecoveryAction: String, Sendable, Equatable, CaseIterable, Identifiable {
+    case openMicSettings
+    case openAccessibilitySettings
+    case openScreenRecordingSettings
+    case openSettingsAPIKey
+    case retrySession
+
+    public var id: String { rawValue }
+
+    public var buttonTitle: String {
+        switch self {
+        case .openMicSettings: return L10n.t("开启麦克风权限", "Mic Settings")
+        case .openAccessibilitySettings: return L10n.t("开启辅助功能", "Fix Accessibility")
+        case .openScreenRecordingSettings: return L10n.t("开启屏幕录制", "Screen Settings")
+        case .openSettingsAPIKey: return L10n.t("配置 API 密钥", "Set API Key")
+        case .retrySession: return L10n.t("重新连接", "Retry")
+        }
+    }
+}
+
+/// Describes an available macOS CoreAudio input device for Settings selection.
+public struct AudioDeviceInfo: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let uid: String
+    public let name: String
+    public let isDefault: Bool
+    public let isBluetooth: Bool
+
+    public init(uid: String, name: String, isDefault: Bool = false, isBluetooth: Bool = false) {
+        self.id = uid
+        self.uid = uid
+        self.name = name
+        self.isDefault = isDefault
+        self.isBluetooth = isBluetooth
+    }
+}
+
+/// Compact semantic snapshot of the user's active macOS application and focused window.
+public struct DesktopWindowContext: Sendable, Equatable {
+    public let appName: String
+    public let bundleIdentifier: String?
+    public let windowTitle: String?
+    public let selectedText: String?
+    public let displayID: CGDirectDisplayID
+    public let timestamp: Date
+
+    public init(
+        appName: String,
+        bundleIdentifier: String? = nil,
+        windowTitle: String? = nil,
+        selectedText: String? = nil,
+        displayID: CGDirectDisplayID = CGMainDisplayID(),
+        timestamp: Date = Date()
+    ) {
+        self.appName = appName
+        self.bundleIdentifier = bundleIdentifier
+        self.windowTitle = windowTitle
+        self.selectedText = selectedText
+        self.displayID = displayID
+        self.timestamp = timestamp
+    }
+
+    /// Compact single-line context summary injected silently without interrupting generation.
+    public var compactPromptSummary: String {
+        var parts: [String] = ["app=\"\(appName)\""]
+        if let bundle = bundleIdentifier, !bundle.isEmpty {
+            parts.append("bundle=\"\(bundle)\"")
+        }
+        if let title = windowTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            let clippedTitle = title.count > 90 ? String(title.prefix(89)) + "…" : title
+            parts.append("window=\"\(clippedTitle)\"")
+        }
+        if let sel = selectedText?.trimmingCharacters(in: .whitespacesAndNewlines), !sel.isEmpty {
+            let clippedSel = sel.count > 160 ? String(sel.prefix(159)) + "…" : sel
+            parts.append("selected_text=\"\(clippedSel)\"")
+        }
+        return "[ACTIVE_MACOS_CONTEXT] " + parts.joined(separator: " ")
+    }
 }
 
 /// Physical cursor movement, drag, scroll, and typing cadence (independent of model speed).
@@ -155,18 +314,17 @@ public enum ActionSpeed: String, Sendable, Equatable, CaseIterable, Identifiable
 
 public typealias SpeedPreset = ActionSpeed
 
-/// Gemini 4 Live reasoning & computer-use engine mode.
+/// Gemini 4 Live reasoning speed tier (matches real OpenAI Skydive's `Default` / `Fastest` split).
+/// Note: Built-in `computerUse` (`ENVIRONMENT_DESKTOP`) is unsupported on `gemini-4-live`, so `.nativeCU` is removed.
 public enum ModelSpeed: String, Sendable, Equatable, CaseIterable, Identifiable {
-    /// Balanced latency and reasoning (`thinkingLevel: LOW`).
+    /// Balanced reasoning & multi-step planning (`thinkingLevel: LOW`).
     case `default`
-    /// Instant Skydive responsiveness (`thinkingLevel: MINIMAL`, default).
+    /// Ultra-low latency full-duplex responsiveness (`thinkingLevel: MINIMAL`).
     case fastest
-    /// Gemini 4 built-in `computerUse: ENVIRONMENT_DESKTOP` (`thinkingLevel: LOW`).
-    case nativeCU
 
     public var id: String { rawValue }
 
-    // Backward-compatible static aliases for ReasoningTier callers
+    // Backward-compatible static aliases for callers/migrations
     public static let fast: ModelSpeed = .fastest
     public static let deep: ModelSpeed = .default
 
@@ -174,15 +332,13 @@ public enum ModelSpeed: String, Sendable, Equatable, CaseIterable, Identifiable 
         switch self {
         case .default: return L10n.t("标准", "Default")
         case .fastest: return L10n.t("极速", "Fastest")
-        case .nativeCU: return L10n.t("原生 CU", "Native CU")
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .default: return L10n.t("兼顾推理深度与屏幕识别精度", "Balanced reasoning & vision fidelity")
+        case .default: return L10n.t("兼顾后台推理深度与屏幕识别精度", "Balanced reasoning & vision fidelity")
         case .fastest: return L10n.t("超低延迟，实时高频操控桌面", "Lowest latency for rapid desktop control")
-        case .nativeCU: return L10n.t("启用 Gemini 4 原生桌面控制能力", "Built-in Gemini 4 Desktop Computer Use")
         }
     }
 
@@ -190,7 +346,6 @@ public enum ModelSpeed: String, Sendable, Equatable, CaseIterable, Identifiable 
         switch self {
         case .fastest: return "MINIMAL"
         case .default: return "LOW"
-        case .nativeCU: return "LOW"
         }
     }
 
@@ -204,15 +359,15 @@ public enum ModelSpeed: String, Sendable, Equatable, CaseIterable, Identifiable 
 
     public var streamMaxDimension: Int {
         switch self {
-        case .fastest: return 1152
-        case .default, .nativeCU: return 1280
+        case .fastest: return 1280
+        case .default: return 1440
         }
     }
 
     public var streamJPEGQuality: Double {
         switch self {
-        case .fastest: return 0.72
-        case .default, .nativeCU: return 0.80
+        case .fastest: return 0.76
+        case .default: return 0.82
         }
     }
 }
@@ -223,7 +378,7 @@ public typealias ReasoningTier = ModelSpeed
 public enum ResponseStyle: String, Sendable, Equatable, CaseIterable, Identifiable {
     /// Instant streaming Skydive text cards + Gemini 4 Live spoken voice replies (default).
     case cardsAndVoice
-    /// Silent visual mode: mutes speaker playback while streaming replies into floating Skydive cards with trailing `●`.
+    /// Silent visual mode (faithful to OpenAI Skydive): mutes speaker playback while streaming replies into floating glass cards.
     case cardsOnly
 
     public var id: String { rawValue }
@@ -237,8 +392,8 @@ public enum ResponseStyle: String, Sendable, Equatable, CaseIterable, Identifiab
 
     public var subtitle: String {
         switch self {
-        case .cardsAndVoice: return L10n.t("屏幕悬浮卡片与 Gemini Live 语音同步回复", "Floating screen cards plus spoken Gemini Live voice")
-        case .cardsOnly: return L10n.t("静音模式，仅以悬浮卡片流式呈现回复", "Silent floating streaming cards without audio playback")
+        case .cardsAndVoice: return L10n.t("屏幕悬浮卡片与 Gemini Live 全双工语音同步回复", "Floating screen cards plus full-duplex Gemini Live voice")
+        case .cardsOnly: return L10n.t("静音模式，仅以悬浮卡片流式呈现回复（零回声）", "Silent floating streaming cards without audio playback")
         }
     }
 
@@ -350,17 +505,20 @@ public struct TranscriptSnippet: Sendable, Equatable, Identifiable {
     public let id: UUID
     public let role: TranscriptRole
     public let text: String
+    public let isInterim: Bool
     public let timestamp: Date
 
     public init(
         id: UUID = UUID(),
         role: TranscriptRole,
         text: String,
+        isInterim: Bool = false,
         timestamp: Date = Date()
     ) {
         self.id = id
         self.role = role
         self.text = text
+        self.isInterim = isInterim
         self.timestamp = timestamp
     }
 }

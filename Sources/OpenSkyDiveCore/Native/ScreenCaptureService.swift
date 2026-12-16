@@ -26,17 +26,90 @@ public enum ScreenCaptureError: Error, Sendable, LocalizedError {
     }
 }
 
-/// Live ScreenCaptureKit streaming and single-frame capture service.
-/// Automatically excludes OpenSkyDive's own windows so overlays and command capsule
-/// never feedback-loop into Gemini 4 Live.
+/// Pure, deterministic perceptual pixel-diff gate preventing redundant 1fps static-desktop uploads
+/// that otherwise exhaust Gemini Live's 128K context window within ~2 minutes.
+public struct PerceptualFrameDiffGate: Sendable, Equatable {
+    public let diffThreshold: Double
+    public let minEmitIntervalSeconds: TimeInterval
+    private var lastEmittedThumbnail: [UInt8]?
+    private var lastEmitUptime: TimeInterval = -1000
+
+    public init(
+        diffThreshold: Double = 0.018,
+        minEmitIntervalSeconds: TimeInterval = 0.65
+    ) {
+        self.diffThreshold = max(0.001, diffThreshold)
+        self.minEmitIntervalSeconds = max(0, minEmitIntervalSeconds)
+    }
+
+    /// Computes normalized mean absolute luma difference (`0.0...1.0`) between two equal-length grayscale thumbnails.
+    public static func normalizedDiff(lhs: [UInt8], rhs: [UInt8]) -> Double {
+        guard !lhs.isEmpty, lhs.count == rhs.count else { return 1.0 }
+        var totalDelta: Int = 0
+        for i in 0..<lhs.count {
+            totalDelta += abs(Int(lhs[i]) - Int(rhs[i]))
+        }
+        return Double(totalDelta) / (Double(lhs.count) * 255.0)
+    }
+
+    /// Evaluates whether a newly captured thumbnail should be transmitted to Gemini Live.
+    /// Returns `(shouldEmit, diffScore)`.
+    public mutating func evaluate(
+        thumbnail: [UInt8],
+        uptime: TimeInterval,
+        force: Bool = false
+    ) -> (shouldEmit: Bool, diffScore: Double) {
+        let diff: Double
+        if let prev = lastEmittedThumbnail, prev.count == thumbnail.count {
+            diff = Self.normalizedDiff(lhs: prev, rhs: thumbnail)
+        } else {
+            diff = 1.0
+        }
+
+        if force || lastEmittedThumbnail == nil {
+            lastEmittedThumbnail = thumbnail
+            lastEmitUptime = uptime
+            return (true, diff)
+        }
+
+        guard (uptime - lastEmitUptime) >= minEmitIntervalSeconds else {
+            return (false, diff)
+        }
+
+        if diff >= diffThreshold {
+            lastEmittedThumbnail = thumbnail
+            lastEmitUptime = uptime
+            return (true, diff)
+        }
+
+        return (false, diff)
+    }
+
+    public mutating func reset() {
+        lastEmittedThumbnail = nil
+        lastEmitUptime = -1000
+    }
+}
+
+/// Live multi-display ScreenCaptureKit streaming and fast frame-reuse service.
+/// - Tracks the active display dynamically (cursor display via `CGGetDisplaysWithPoint` or explicit `setTargetDisplay`).
+/// - Excludes OpenSkyDive's own PID via `SCContentFilter` so overlays/HUD never feedback-loop into Gemini 4 Live.
+/// - Computes fast 32×18 luma thumbnails directly from `CVPixelBuffer` to compute perceptual diff scores.
+/// - Caches every `.complete` streamed frame so post-action captures reuse `SCStream` instead of slow `SCScreenshotManager` IPC.
+/// - Propagates `SCStreamDelegate` disconnects via `setOnStreamStopped` for automatic recovery.
 public final class ScreenCaptureService: NSObject, ScreenCaptureProviding, @unchecked Sendable {
     private struct StreamState: @unchecked Sendable {
         var stream: SCStream?
-        var displayID: CGDirectDisplayID = CGMainDisplayID()
-        var displayBounds: CGRect = CGDisplayBounds(CGMainDisplayID())
-        var jpegQuality: Double = 0.72
+        var displayID: CGDirectDisplayID = ScreenCaptureService.resolveCurrentCursorDisplayID()
+        var displayBounds: CGRect = CGDisplayBounds(ScreenCaptureService.resolveCurrentCursorDisplayID())
+        var activeFPS: Int = 1
+        var activeMaxDimension: Int = 1280
+        var jpegQuality: Double = 0.76
         var onFrame: (@Sendable (CapturedFrame) -> Void)?
+        var onStreamStopped: (@Sendable (Error?) -> Void)?
         var latestFrame: CapturedFrame?
+        var diffGate = PerceptualFrameDiffGate()
+        var freshFrameWaiters: [(after: Date, continuation: CheckedContinuation<CapturedFrame?, Never>)] = []
     }
 
     private let captureQueue = DispatchQueue(label: "dev.openskydive.screencapture", qos: .userInitiated)
@@ -47,14 +120,132 @@ public final class ScreenCaptureService: NSObject, ScreenCaptureProviding, @unch
         super.init()
     }
 
+    // MARK: - Multi-Display Helpers
+
+    /// Resolves the `CGDirectDisplayID` containing the current system pointer, falling back to `CGMainDisplayID()`.
+    public static func resolveCurrentCursorDisplayID() -> CGDirectDisplayID {
+        if let loc = CGEvent(source: nil)?.location {
+            return displayID(containing: loc)
+        }
+        return CGMainDisplayID()
+    }
+
+    public static func displayID(containing point: CGPoint) -> CGDirectDisplayID {
+        var displayID: CGDirectDisplayID = 0
+        var count: UInt32 = 0
+        let err = CGGetDisplaysWithPoint(point, 1, &displayID, &count)
+        if err == .success, count > 0, displayID != 0 {
+            return displayID
+        }
+        return CGMainDisplayID()
+    }
+
+    public func activeDisplayID() async -> CGDirectDisplayID {
+        let current = stateLock.withLock { $0.displayID }
+        if CGDisplayBounds(current).width > 0 {
+            return current
+        }
+        let fallback = Self.resolveCurrentCursorDisplayID()
+        stateLock.withLock { state in
+            state.displayID = fallback
+            state.displayBounds = CGDisplayBounds(fallback)
+        }
+        return fallback
+    }
+
     public func activeDisplayBounds() async -> CGRect {
-        let displayID = stateLock.withLock { $0.displayID }
+        let displayID = await activeDisplayID()
         let bounds = CGDisplayBounds(displayID)
         if bounds.width > 0 && bounds.height > 0 {
             return bounds
         }
         return CGDisplayBounds(CGMainDisplayID())
     }
+
+    public func setTargetDisplay(_ displayID: CGDirectDisplayID) async {
+        guard displayID != 0, CGDisplayBounds(displayID).width > 0 else { return }
+        let (needsRestart, fps, maxDim, quality, onFrame) = stateLock.withLock { state -> (Bool, Int, Int, Double, (@Sendable (CapturedFrame) -> Void)?) in
+            let changed = state.displayID != displayID
+            state.displayID = displayID
+            state.displayBounds = CGDisplayBounds(displayID)
+            if changed {
+                state.diffGate.reset()
+                state.latestFrame = nil
+            }
+            return (changed && state.stream != nil, state.activeFPS, state.activeMaxDimension, state.jpegQuality, state.onFrame)
+        }
+        if needsRestart, let onFrame {
+            try? await startStreaming(
+                fps: fps,
+                maxDimension: maxDim,
+                jpegQuality: quality,
+                onFrame: onFrame
+            )
+        }
+    }
+
+    public func setOnStreamStopped(_ handler: (@Sendable (Error?) -> Void)?) async {
+        stateLock.withLock { $0.onStreamStopped = handler }
+    }
+
+    public func latestStreamedFrame(maxAge: TimeInterval) async -> CapturedFrame? {
+        guard let latest = stateLock.withLock({ $0.latestFrame }) else { return nil }
+        if Date().timeIntervalSince(latest.timestamp) <= maxAge {
+            return latest
+        }
+        return nil
+    }
+
+    public func waitForFreshFrame(after timestamp: Date, timeout: TimeInterval) async -> CapturedFrame? {
+        // Immediate check if a newer frame already arrived
+        if let latest = stateLock.withLock({ $0.latestFrame }), latest.timestamp > timestamp {
+            return latest
+        }
+        let hasActiveStream = stateLock.withLock { $0.stream != nil }
+        guard hasActiveStream else { return nil }
+
+        let clampedTimeout = max(0.05, min(timeout, 2.0))
+        return await withTaskGroup(of: CapturedFrame?.self) { group in
+            group.addTask {
+                await withCheckedContinuation { (cont: CheckedContinuation<CapturedFrame?, Never>) in
+                    let alreadyFresh: CapturedFrame? = self.stateLock.withLock { state in
+                        if let latest = state.latestFrame, latest.timestamp > timestamp {
+                            return latest
+                        }
+                        state.freshFrameWaiters.append((after: timestamp, continuation: cont))
+                        return nil
+                    }
+                    if let alreadyFresh {
+                        cont.resume(returning: alreadyFresh)
+                    }
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(for: .milliseconds(Int((clampedTimeout * 1000).rounded())))
+                // Drain any still-waiting continuations matching this timestamp on timeout
+                let expired: [CheckedContinuation<CapturedFrame?, Never>] = self.stateLock.withLock { state in
+                    var timedOut: [CheckedContinuation<CapturedFrame?, Never>] = []
+                    state.freshFrameWaiters.removeAll { entry in
+                        if entry.after == timestamp {
+                            timedOut.append(entry.continuation)
+                            return true
+                        }
+                        return false
+                    }
+                    return timedOut
+                }
+                for cont in expired {
+                    cont.resume(returning: nil)
+                }
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
+    // MARK: - Streaming & Capture
 
     public func startStreaming(
         fps: Int,
@@ -68,7 +259,12 @@ public final class ScreenCaptureService: NSObject, ScreenCaptureProviding, @unch
             throw ScreenCaptureError.permissionDenied
         }
 
-        let targetDisplayID = CGMainDisplayID()
+        let targetDisplayID = stateLock.withLock { state -> CGDirectDisplayID in
+            if CGDisplayBounds(state.displayID).width > 0 {
+                return state.displayID
+            }
+            return Self.resolveCurrentCursorDisplayID()
+        }
         let (filter, display) = try await makeContentFilter(displayID: targetDisplayID)
         let displayBounds = CGDisplayBounds(display.displayID)
         let streamConfig = makeStreamConfiguration(
@@ -84,9 +280,12 @@ public final class ScreenCaptureService: NSObject, ScreenCaptureProviding, @unch
             state.stream = stream
             state.displayID = display.displayID
             state.displayBounds = displayBounds
+            state.activeFPS = max(1, fps)
+            state.activeMaxDimension = maxDimension
             state.jpegQuality = clampQuality(jpegQuality)
             state.onFrame = onFrame
             state.latestFrame = nil
+            state.diffGate.reset()
         }
 
         do {
@@ -101,11 +300,16 @@ public final class ScreenCaptureService: NSObject, ScreenCaptureProviding, @unch
     }
 
     public func stopStreaming() async {
-        let stream = stateLock.withLock { state -> SCStream? in
+        let (stream, waiters) = stateLock.withLock { state -> (SCStream?, [CheckedContinuation<CapturedFrame?, Never>]) in
             let current = state.stream
             state.stream = nil
             state.onFrame = nil
-            return current
+            let pending = state.freshFrameWaiters.map(\.continuation)
+            state.freshFrameWaiters.removeAll()
+            return (current, pending)
+        }
+        for cont in waiters {
+            cont.resume(returning: nil)
         }
         if let stream {
             try? await stream.stopCapture()
@@ -117,7 +321,12 @@ public final class ScreenCaptureService: NSObject, ScreenCaptureProviding, @unch
             throw ScreenCaptureError.permissionDenied
         }
 
-        let targetDisplayID = stateLock.withLock { $0.displayID }
+        // Fast path: reuse an ultra-fresh SCStream frame (<250ms old) to avoid 200-400ms WindowServer IPC stall!
+        if let fresh = await latestStreamedFrame(maxAge: 0.25) {
+            return fresh
+        }
+
+        let targetDisplayID = await activeDisplayID()
         let (filter, display) = try await makeContentFilter(displayID: targetDisplayID)
         let displayBounds = CGDisplayBounds(display.displayID)
         let config = makeStreamConfiguration(
@@ -136,9 +345,11 @@ public final class ScreenCaptureService: NSObject, ScreenCaptureProviding, @unch
             }
             let frame = CapturedFrame(
                 jpegData: jpeg,
+                displayID: display.displayID,
                 displayBounds: displayBounds,
                 pixelSize: CGSize(width: cgImage.width, height: cgImage.height),
-                timestamp: Date()
+                timestamp: Date(),
+                perceptualDiffScore: 1.0
             )
             stateLock.withLock { $0.latestFrame = frame }
             return frame
@@ -171,19 +382,40 @@ public final class ScreenCaptureService: NSObject, ScreenCaptureProviding, @unch
         return (filter, display)
     }
 
+    /// Computes output capture dimensions preserving aspect ratio while preventing ultrawide displays
+    /// (e.g. 3440×1440) from crushing text legibility below ~680px vertical height.
+    public static func scaledCaptureDimensions(
+        srcWidth: Double,
+        srcHeight: Double,
+        maxDimension: Int
+    ) -> (width: Int, height: Int) {
+        let safeW = max(2.0, srcWidth)
+        let safeH = max(2.0, srcHeight)
+        let aspect = safeW / safeH
+        let baseLimit = Double(max(256, maxDimension))
+
+        // On ultrawide displays (> 2.0:1), allow slightly wider cap (up to 1.35×) so vertical text stays legible.
+        let effectiveMaxW = aspect > 2.0 ? min(safeW, baseLimit * 1.35) : baseLimit
+        let scale = min(1.0, min(effectiveMaxW / safeW, baseLimit / safeH))
+
+        let w = max(2, Int((safeW * scale).rounded()) & ~1)
+        let h = max(2, Int((safeH * scale).rounded()) & ~1)
+        return (w, h)
+    }
+
     private func makeStreamConfiguration(
         display: SCDisplay,
         fps: Int,
         maxDimension: Int
     ) -> SCStreamConfiguration {
         let config = SCStreamConfiguration()
-        let srcW = Double(display.width)
-        let srcH = Double(display.height)
-        let limit = Double(max(256, maxDimension))
-        let scale = min(1.0, limit / max(1.0, max(srcW, srcH)))
-        // Even dimensions keep hardware scalers and JPEG chroma subsampling clean
-        config.width = max(2, Int((srcW * scale).rounded()) & ~1)
-        config.height = max(2, Int((srcH * scale).rounded()) & ~1)
+        let dims = Self.scaledCaptureDimensions(
+            srcWidth: Double(display.width),
+            srcHeight: Double(display.height),
+            maxDimension: maxDimension
+        )
+        config.width = dims.width
+        config.height = dims.height
         config.minimumFrameInterval = CMTime(value: 1, timescale: Int32(max(1, fps)))
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.showsCursor = true
@@ -196,6 +428,39 @@ public final class ScreenCaptureService: NSObject, ScreenCaptureProviding, @unch
 
     private func clampQuality(_ quality: Double) -> Double {
         min(max(quality, 0.2), 1.0)
+    }
+
+    /// Fast 32×18 luma thumbnail sampled directly from a 32BGRA `CVPixelBuffer` in <0.1ms.
+    private func extractLumaThumbnail(from pixelBuffer: CVPixelBuffer) -> [UInt8] {
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        guard width > 0, height > 0, let base = CVPixelBufferGetBaseAddress(pixelBuffer) else {
+            return []
+        }
+
+        let cols = 32
+        let rows = 18
+        var thumb = [UInt8](repeating: 0, count: cols * rows)
+        let ptr = base.assumingMemoryBound(to: UInt8.self)
+
+        for r in 0..<rows {
+            let y = min(height - 1, (r * height) / rows)
+            let rowOffset = y * bytesPerRow
+            for c in 0..<cols {
+                let x = min(width - 1, (c * width) / cols)
+                let px = rowOffset + x * 4
+                let b = Int(ptr[px])
+                let g = Int(ptr[px + 1])
+                let red = Int(ptr[px + 2])
+                // Fast integer Rec.601 luma approximation
+                thumb[r * cols + c] = UInt8((red * 77 + g * 150 + b * 29) >> 8)
+            }
+        }
+        return thumb
     }
 
     private func makeCGImage(from pixelBuffer: CVPixelBuffer) -> CGImage? {
@@ -245,33 +510,80 @@ extension ScreenCaptureService: SCStreamOutput {
             return
         }
 
-        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
-              let cgImage = makeCGImage(from: pixelBuffer) else {
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
             return
         }
 
-        let (quality, displayBounds, onFrame) = stateLock.withLock { state in
-            (state.jpegQuality, state.displayBounds, state.onFrame)
+        let thumb = extractLumaThumbnail(from: pixelBuffer)
+        let nowUptime = ProcessInfo.processInfo.systemUptime
+
+        // Check whether any post-action waiter needs this frame immediately or if pixel diff warrants emitting
+        let (shouldEmitToStream, diffScore, hasWaiters, quality, displayID, displayBounds, onFrame) = stateLock.withLock { state in
+            let waitersExist = !state.freshFrameWaiters.isEmpty
+            let eval = state.diffGate.evaluate(thumbnail: thumb, uptime: nowUptime, force: waitersExist)
+            return (
+                eval.shouldEmit,
+                eval.diffScore,
+                waitersExist,
+                state.jpegQuality,
+                state.displayID,
+                state.displayBounds,
+                state.onFrame
+            )
         }
-        guard let onFrame, let jpegData = Self.encodeJPEG(cgImage, quality: quality) else { return }
+
+        // Skip JPEG encoding completely when desktop is visually unchanged and no waiter requested a fresh frame!
+        guard shouldEmitToStream || hasWaiters else { return }
+
+        guard let cgImage = makeCGImage(from: pixelBuffer),
+              let jpegData = Self.encodeJPEG(cgImage, quality: quality) else {
+            return
+        }
 
         let frame = CapturedFrame(
             jpegData: jpegData,
+            displayID: displayID,
             displayBounds: displayBounds,
             pixelSize: CGSize(width: cgImage.width, height: cgImage.height),
-            timestamp: Date()
+            timestamp: Date(),
+            perceptualDiffScore: diffScore
         )
-        stateLock.withLock { $0.latestFrame = frame }
-        onFrame(frame)
+
+        let satisfiedWaiters: [CheckedContinuation<CapturedFrame?, Never>] = stateLock.withLock { state in
+            state.latestFrame = frame
+            var ready: [CheckedContinuation<CapturedFrame?, Never>] = []
+            state.freshFrameWaiters.removeAll { entry in
+                if frame.timestamp > entry.after {
+                    ready.append(entry.continuation)
+                    return true
+                }
+                return false
+            }
+            return ready
+        }
+
+        for cont in satisfiedWaiters {
+            cont.resume(returning: frame)
+        }
+
+        if shouldEmitToStream {
+            onFrame?(frame)
+        }
     }
 }
 
 extension ScreenCaptureService: SCStreamDelegate {
     public func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        stateLock.withLock { state in
-            if state.stream === stream {
-                state.stream = nil
-            }
+        let (onStopped, waiters) = stateLock.withLock { state -> ((@Sendable (Error?) -> Void)?, [CheckedContinuation<CapturedFrame?, Never>]) in
+            guard state.stream === stream else { return (nil, []) }
+            state.stream = nil
+            let pending = state.freshFrameWaiters.map(\.continuation)
+            state.freshFrameWaiters.removeAll()
+            return (state.onStreamStopped, pending)
         }
+        for cont in waiters {
+            cont.resume(returning: nil)
+        }
+        onStopped?(error)
     }
 }

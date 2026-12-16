@@ -1,21 +1,45 @@
+import AppKit
+import ApplicationServices
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 import Synchronization
 
+public enum ComputerUseExecutionError: Error, Sendable, Equatable, LocalizedError {
+    case accessibilityPermissionRequired
+
+    public var errorDescription: String? {
+        switch self {
+        case .accessibilityPermissionRequired:
+            return L10n.t(
+                "需要开启辅助功能权限才能控制鼠标和键盘。请在系统设置 → 隐私与安全性 → 辅助功能中重新授权 OpenSkyDive。",
+                "Accessibility permission is required to control mouse and keyboard. Re-enable OpenSkyDive in System Settings → Privacy & Security → Accessibility."
+            )
+        }
+    }
+}
+
 /// Native macOS CGEvent executor implementing all 16 official Gemini 4 Desktop Computer Use
-/// actuation primitives with `0–999` logical coordinate denormalization, synthetic event tagging,
-/// Retina-safe movement paced by `ActionSpeed`, chunked Unicode typing, and synchronized overlay effects.
+/// actuation primitives with:
+/// - Explicit `AXIsProcessTrusted()` preflight so missing TCC grants NEVER silently fake `"ok"`.
+/// - `0–999` logical coordinate denormalization onto the active display bounds.
+/// - Synthetic event tagging (`0x4F53445600010001`), Retina-safe gliding, and `releaseAllHeldKeys()` safety cleanup.
+/// - X11 + macOS modifier aliases (`Super_L`, `Control_L`, `Meta_L`, `Alt_L`, `Shift_L`), 10ms hotkey separation,
+///   IME-safe Unicode/CJK typing, and predictable Natural-Scrolling-independent `.cgSessionEventTap` scrolling.
 public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendable {
     private struct KeyState {
         var heldModifierFlags: CGEventFlags = []
+        var heldModifierCodes: [CGKeyCode] = []
+        var heldKeyCodes: Set<CGKeyCode> = []
     }
 
     private let eventSource: CGEventSource?
     private let keyStateLock = Mutex<KeyState>(KeyState())
+    private let trustCheck: @Sendable () -> Bool
 
-    public init() {
+    public init(trustCheck: @escaping @Sendable () -> Bool = { AXIsProcessTrusted() }) {
         self.eventSource = CGEventSource(stateID: .hidSystemState)
+        self.trustCheck = trustCheck
     }
 
     public func execute(
@@ -24,9 +48,34 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
         speed: ActionSpeed,
         onOverlayEffect: @escaping @Sendable (OverlayEffectKind) -> Void
     ) async throws {
+        // Non-CGEvent primitives handled by Orchestrator / DesktopContext / Overlay / Camera
+        switch action {
+        case .takeScreenshot,
+             .overlayTextCard, .overlayArrow, .overlayCircleHighlight,
+             .overlayChecklist, .overlayCheckItem, .overlaySketch,
+             .overlayBadgeLabel, .overlayClear,
+             .openCameraPreview, .closeCameraPreview,
+             .annotateScreen, .clearAnnotations,
+             .openApplication, .getActiveWindowContext,
+             .clipboardGet, .clipboardSet, .runAppleScript, .runShortcut,
+             .requestConfirmation, .yieldToUser:
+            return
+        case .wait(let seconds, _):
+            let clamped = max(1, min(seconds, 30))
+            try await Task.sleep(for: .seconds(clamped))
+            return
+        default:
+            break
+        }
+
+        // CRITICAL: Never silently drop CGEvents and report "ok" when Accessibility TCC is not trusted!
+        guard trustCheck() else {
+            throw ComputerUseExecutionError.accessibilityPermissionRequired
+        }
+
         let bounds = (displayBounds.width > 0 && displayBounds.height > 0)
             ? displayBounds
-            : CGDisplayBounds(CGMainDisplayID())
+            : CGDisplayBounds(ScreenCaptureService.resolveCurrentCursorDisplayID())
 
         switch action {
         case .click(let point, _):
@@ -89,10 +138,6 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
             await performDrag(from: startPt, to: endPt, speed: speed)
             onOverlayEffect(.cursorMove(to: end, duration: 0.05))
 
-        case .wait(let seconds, _):
-            let clamped = max(1, min(seconds, 30))
-            try await Task.sleep(for: .seconds(clamped))
-
         case .pressKey(let key, _):
             onOverlayEffect(.keycapHUD(keys: [Self.displayGlyph(for: key)], typedPreview: nil))
             await executePressKey(key, speed: speed)
@@ -112,25 +157,44 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
             let dest = point.toDisplayPoint(in: bounds)
             await glideMouse(to: dest, normalized: point, speed: speed, onOverlayEffect: onOverlayEffect)
             onOverlayEffect(.scrollPulse(at: point, direction: direction))
-            await performScroll(direction: direction, magnitudeInPixels: magnitudeInPixels, bounds: bounds, speed: speed)
+            await performScroll(at: dest, direction: direction, magnitudeInPixels: magnitudeInPixels, bounds: bounds, speed: speed)
 
-        case .takeScreenshot,
-             .overlayTextCard, .overlayArrow, .overlayCircleHighlight,
-             .overlayChecklist, .overlayCheckItem, .overlaySketch,
-             .overlayBadgeLabel, .overlayClear,
-             .openCameraPreview, .closeCameraPreview,
-             .annotateScreen, .clearAnnotations,
-             .requestConfirmation, .yieldToUser:
-            // Non-actuation primitives handled by Orchestrator / Overlay / Camera
+        default:
             break
+        }
+    }
+
+    /// Releases any keys or modifiers left held by `key_down` when a task is cancelled, interrupted, or yielded.
+    public func releaseAllHeldKeys() async {
+        let (keys, modifiers) = keyStateLock.withLock { state -> ([CGKeyCode], [CGKeyCode]) in
+            let ks = Array(state.heldKeyCodes)
+            let mods = state.heldModifierCodes.reversed()
+            state.heldKeyCodes.removeAll()
+            state.heldModifierCodes.removeAll()
+            state.heldModifierFlags = []
+            return (ks, Array(mods))
+        }
+        guard !keys.isEmpty || !modifiers.isEmpty else { return }
+
+        for code in keys {
+            if let up = CGEvent(keyboardEventSource: eventSource, virtualKey: code, keyDown: false) {
+                up.flags = []
+                tagAndPost(up)
+            }
+        }
+        for modCode in modifiers {
+            if let up = CGEvent(keyboardEventSource: eventSource, virtualKey: modCode, keyDown: false) {
+                up.flags = []
+                tagAndPost(up)
+            }
         }
     }
 
     // MARK: - Mouse Actuation
 
-    private func tagAndPost(_ event: CGEvent) {
+    private func tagAndPost(_ event: CGEvent, tap: CGEventTapLocation = .cghidEventTap) {
         event.setIntegerValueField(.eventSourceUserData, value: OpenSkyDiveConstants.syntheticEventMagic)
-        event.post(tap: .cghidEventTap)
+        event.post(tap: tap)
     }
 
     private func postMouseEvent(
@@ -182,7 +246,6 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
         for i in 1...steps {
             if Task.isCancelled { return }
             let t = Double(i) / Double(steps)
-            // Ease-out cubic for natural macOS cursor glide
             let eased = 1.0 - pow(1.0 - t, 3.0)
             let p = CGPoint(
                 x: start.x + (target.x - start.x) * eased,
@@ -238,20 +301,28 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
         postMouseEvent(type: .leftMouseUp, at: end, button: .left, clickState: 1)
     }
 
+    /// Reads macOS Natural Scrolling preference (`com.apple.swipescrolldirection`, defaults to `true`).
+    public static func isNaturalScrollingEnabled() -> Bool {
+        guard let domain = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain),
+              let flag = domain["com.apple.swipescrolldirection"] as? Bool else {
+            return true
+        }
+        return flag
+    }
+
     private func performScroll(
+        at location: CGPoint,
         direction: ScrollDirection,
         magnitudeInPixels: Int,
         bounds: CGRect,
         speed: ActionSpeed
     ) async {
-        // Gemini 4 scroll magnitude_in_pixels is normalized 0..999 relative to screen axis
         let axisSize = (direction == .up || direction == .down) ? bounds.height : bounds.width
         let scaledPoints = max(24.0, (Double(magnitudeInPixels) / 1000.0) * axisSize)
         let totalPixels = Int32(min(scaledPoints.rounded(), 2400.0))
 
-        // macOS CGEvent scrollWheelEvent2Source:
-        // wheel1 > 0 scrolls viewport UP (content moves down); wheel1 < 0 scrolls viewport DOWN
-        // wheel2 > 0 scrolls viewport LEFT; wheel2 < 0 scrolls viewport RIGHT
+        // Posting at `.cgSessionEventTap` (post-HID) avoids WindowServer double-inverting for Natural Scrolling:
+        // wheel1 > 0 ALWAYS scrolls viewport UP; wheel1 < 0 ALWAYS scrolls viewport DOWN.
         let (dxTotal, dyTotal): (Int32, Int32) = switch direction {
         case .up: (0, totalPixels)
         case .down: (0, -totalPixels)
@@ -277,7 +348,8 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
                 wheel2: curX,
                 wheel3: 0
             ) {
-                tagAndPost(event)
+                event.location = location
+                tagAndPost(event, tap: .cgSessionEventTap)
             }
             if speed.scrollStepDelayMs > 0 {
                 try? await Task.sleep(for: .milliseconds(speed.scrollStepDelayMs))
@@ -291,23 +363,52 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
         keyStateLock.withLock { $0.heldModifierFlags }
     }
 
+    /// Reliable Unicode/CJK typing:
+    /// - Uses unmapped virtual key `0xFF` (never `0` / `kVK_ANSI_A`!) with explicit `flags: []` so Terminal/Electron/IME
+    ///   apps don't misinterpret synthetic Unicode events as `'a'`.
+    /// - For non-ASCII (CJK / emoji) strings without newlines, uses a clean clipboard save -> Cmd+V -> restore fast path
+    ///   so active Pinyin/Zhuyin IMEs cannot hijack characters into a candidate popup!
     private func typeUnicodeText(_ text: String, speed: ActionSpeed) async {
+        guard !text.isEmpty else { return }
+
+        let containsNonASCII = text.unicodeScalars.contains { $0.value > 0x7F }
+        if containsNonASCII && !text.contains("\n") && !text.contains("\r") && !text.contains("\t") {
+            let previousClipboard: String? = await MainActor.run {
+                let pb = NSPasteboard.general
+                let saved = pb.string(forType: .string)
+                pb.clearContents()
+                pb.setString(text, forType: .string)
+                return saved
+            }
+            try? await Task.sleep(for: .milliseconds(15))
+            await executeHotkey(["Command", "v"])
+            try? await Task.sleep(for: .milliseconds(55))
+            await MainActor.run {
+                if let previousClipboard {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(previousClipboard, forType: .string)
+                }
+            }
+            return
+        }
+
         let chunkDelayMs = speed.typingChunkDelayMs
         let maxChunkUnits = speed == .deliberate ? 4 : 16
-
         var utf16Buffer: [UniChar] = []
 
         func flushBuffer() async {
             guard !utf16Buffer.isEmpty else { return }
-            // macOS CGEvent.keyboardSetUnicodeString reliably caps at 20 UTF-16 code units per event;
-            // chunk safely at <= 16 code units (or smaller chunks in Deliberate mode for readability).
             var index = 0
             while index < utf16Buffer.count {
                 if Task.isCancelled { return }
                 let end = min(index + maxChunkUnits, utf16Buffer.count)
                 var slice = Array(utf16Buffer[index..<end])
-                if let down = CGEvent(keyboardEventSource: eventSource, virtualKey: 0, keyDown: true),
-                   let up = CGEvent(keyboardEventSource: eventSource, virtualKey: 0, keyDown: false) {
+                // Use unmapped virtualKey 0xFF (not 0 / kVK_ANSI_A) and clear flags to avoid stray 'a' or modifier bleed.
+                if let down = CGEvent(keyboardEventSource: eventSource, virtualKey: CGKeyCode(0xFF), keyDown: true),
+                   let up = CGEvent(keyboardEventSource: eventSource, virtualKey: CGKeyCode(0xFF), keyDown: false) {
+                    down.flags = []
+                    up.flags = []
                     down.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
                     up.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
                     tagAndPost(down)
@@ -350,8 +451,12 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
             let flags = keyStateLock.withLock { state -> CGEventFlags in
                 if keyDown {
                     state.heldModifierFlags.insert(modFlag)
+                    if !state.heldModifierCodes.contains(modCode) {
+                        state.heldModifierCodes.append(modCode)
+                    }
                 } else {
                     state.heldModifierFlags.remove(modFlag)
+                    state.heldModifierCodes.removeAll { $0 == modCode }
                 }
                 return state.heldModifierFlags
             }
@@ -363,6 +468,13 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
         }
 
         guard let code = Self.keyCode(for: lower) else { return }
+        keyStateLock.withLock { state in
+            if keyDown {
+                state.heldKeyCodes.insert(code)
+            } else {
+                state.heldKeyCodes.remove(code)
+            }
+        }
         if let event = CGEvent(keyboardEventSource: eventSource, virtualKey: code, keyDown: keyDown) {
             event.flags = currentHeldFlags()
             tagAndPost(event)
@@ -384,8 +496,8 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
             }
         }
 
-        // Post modifier keyDowns -> primary keyDown/Up -> modifier keyUps
-        // so Electron/Chrome/native apps observe both flags and key transitions.
+        // Post modifier keyDowns -> 10ms settle -> primary keyDown/Up -> 10ms settle -> modifier keyUps
+        // so Spotlight, Electron, Chrome, and native AppKit apps never miss chord transitions.
         var activeFlags = currentHeldFlags()
         for (modFlag, modCode) in modifierCodes {
             activeFlags.insert(modFlag)
@@ -394,11 +506,17 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
                 tagAndPost(modDown)
             }
         }
+        if !modifierCodes.isEmpty {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
 
         if let primaryCode {
             await pressSingleVirtualKey(primaryCode, flags: flags)
         }
 
+        if !modifierCodes.isEmpty {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
         for (modFlag, modCode) in modifierCodes.reversed() {
             activeFlags.remove(modFlag)
             if let modUp = CGEvent(keyboardEventSource: eventSource, virtualKey: modCode, keyDown: false) {
@@ -420,17 +538,17 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
         }
     }
 
-    // MARK: - Keycode & Glyph Tables
+    // MARK: - Keycode & Glyph Tables (Including X11 / Computer Use Aliases)
 
     public static func modifierInfo(for token: String) -> (CGEventFlags, CGKeyCode)? {
         switch token.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "command", "cmd", "meta", "super", "win", "⌘":
+        case "command", "cmd", "meta", "meta_l", "meta_r", "super", "super_l", "super_r", "win", "⌘":
             return (.maskCommand, CGKeyCode(kVK_Command))
-        case "control", "ctrl", "ctl", "⌃":
+        case "control", "ctrl", "ctl", "control_l", "control_r", "⌃":
             return (.maskControl, CGKeyCode(kVK_Control))
-        case "option", "opt", "alt", "⌥":
+        case "option", "opt", "alt", "alt_l", "alt_r", "⌥":
             return (.maskAlternate, CGKeyCode(kVK_Option))
-        case "shift", "⇧":
+        case "shift", "shift_l", "shift_r", "⇧":
             return (.maskShift, CGKeyCode(kVK_Shift))
         case "fn", "function":
             return (.maskSecondaryFn, CGKeyCode(kVK_Function))
@@ -449,20 +567,20 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
 
     public static func displayGlyph(for token: String) -> String {
         switch token.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "command", "cmd", "meta", "super", "⌘": return "⌘"
-        case "control", "ctrl", "ctl", "⌃": return "⌃"
-        case "option", "opt", "alt", "⌥": return "⌥"
-        case "shift", "⇧": return "⇧"
+        case "command", "cmd", "meta", "meta_l", "meta_r", "super", "super_l", "super_r", "win", "⌘": return "⌘"
+        case "control", "ctrl", "ctl", "control_l", "control_r", "⌃": return "⌃"
+        case "option", "opt", "alt", "alt_l", "alt_r", "⌥": return "⌥"
+        case "shift", "shift_l", "shift_r", "⇧": return "⇧"
         case "return", "enter", "kp_enter": return "⏎"
         case "escape", "esc": return "Esc"
         case "tab": return "⇥"
         case "space", " ": return "Space"
-        case "backspace", "delete": return "⌫"
-        case "forwarddelete": return "⌦"
-        case "left", "arrowleft": return "←"
-        case "right", "arrowright": return "→"
-        case "up", "arrowup": return "↑"
-        case "down", "arrowdown": return "↓"
+        case "backspace", "delete", "bs": return "⌫"
+        case "forwarddelete", "forward_delete", "del": return "⌦"
+        case "left", "arrowleft", "arrow_left": return "←"
+        case "right", "arrowright", "arrow_right": return "→"
+        case "up", "arrowup", "arrow_up": return "↑"
+        case "down", "arrowdown", "arrow_down": return "↓"
         default: return token.uppercased()
         }
     }
@@ -476,9 +594,11 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
         "space": CGKeyCode(kVK_Space),
         " ": CGKeyCode(kVK_Space),
         "backspace": CGKeyCode(kVK_Delete),
+        "bs": CGKeyCode(kVK_Delete),
         "delete": CGKeyCode(kVK_Delete),
         "forwarddelete": CGKeyCode(kVK_ForwardDelete),
         "forward_delete": CGKeyCode(kVK_ForwardDelete),
+        "del": CGKeyCode(kVK_ForwardDelete),
         "escape": CGKeyCode(kVK_Escape),
         "esc": CGKeyCode(kVK_Escape),
         "capslock": CGKeyCode(kVK_CapsLock),
@@ -500,8 +620,10 @@ public final class ComputerUseExecutor: ComputerUseExecuting, @unchecked Sendabl
         "end": CGKeyCode(kVK_End),
         "pageup": CGKeyCode(kVK_PageUp),
         "page_up": CGKeyCode(kVK_PageUp),
+        "pgup": CGKeyCode(kVK_PageUp),
         "pagedown": CGKeyCode(kVK_PageDown),
         "page_down": CGKeyCode(kVK_PageDown),
+        "pgdn": CGKeyCode(kVK_PageDown),
         // Function keys
         "f1": CGKeyCode(kVK_F1), "f2": CGKeyCode(kVK_F2), "f3": CGKeyCode(kVK_F3),
         "f4": CGKeyCode(kVK_F4), "f5": CGKeyCode(kVK_F5), "f6": CGKeyCode(kVK_F6),

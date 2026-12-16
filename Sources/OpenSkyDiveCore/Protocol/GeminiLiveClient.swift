@@ -1,9 +1,11 @@
 import Foundation
+import os
 
 public enum GeminiLiveEvent: Sendable {
     case connected
     case setupComplete
     case audioPCM24k(Data)
+    case modelText(String)
     case inputTranscript(String, isInterim: Bool)
     case outputTranscript(String)
     case toolCalls([GeminiFunctionCall])
@@ -22,6 +24,7 @@ public enum GeminiLiveClientError: Error, Sendable, LocalizedError {
     case invalidEndpoint
     case missingAPIKey
     case notConnected
+    case setupIncomplete
     case encodingFailed(String)
 
     public var errorDescription: String? {
@@ -29,23 +32,147 @@ public enum GeminiLiveClientError: Error, Sendable, LocalizedError {
         case .invalidEndpoint: return L10n.t("无效的 Gemini Live WebSocket 地址。", "Invalid Gemini Live WebSocket endpoint URL.")
         case .missingAPIKey: return L10n.t("请先配置 GEMINI_API_KEY。", "GEMINI_API_KEY is not configured.")
         case .notConnected: return L10n.t("Gemini Live 实时会话尚未连接。", "Gemini Live WebSocket session is not connected.")
+        case .setupIncomplete: return L10n.t("Gemini Live 会话仍在初始化中。", "Gemini Live session setup is not complete yet.")
         case .encodingFailed(let msg): return L10n.t("Gemini Live 消息编码失败：\(msg)", "Failed to encode Gemini Live wire payload: \(msg)")
         }
     }
 }
 
+/// Priority lane for strictly ordered outbound WebSocket frames.
+public enum OutboundFrameLane: Sendable, Equatable {
+    case control
+    case audio
+    case video
+}
+
+/// Pure, deterministic bounded FIFO send buffer with drop-oldest backpressure on stale realtime media
+/// while guaranteeing strict in-order delivery and never dropping control/tool frames.
+public struct BoundedFIFOSendBuffer<Element: Sendable>: Sendable {
+    public struct Entry: Sendable {
+        public let lane: OutboundFrameLane
+        public let payload: Element
+        public init(lane: OutboundFrameLane, payload: Element) {
+            self.lane = lane
+            self.payload = payload
+        }
+    }
+
+    public let maxAudioFrames: Int
+    public let maxVideoFrames: Int
+
+    private var entries: [Entry] = []
+    public private(set) var droppedAudioCount: Int = 0
+    public private(set) var droppedVideoCount: Int = 0
+
+    public init(maxAudioFrames: Int = 24, maxVideoFrames: Int = 2) {
+        self.maxAudioFrames = max(1, maxAudioFrames)
+        self.maxVideoFrames = max(1, maxVideoFrames)
+    }
+
+    public var isEmpty: Bool { entries.isEmpty }
+    public var count: Int { entries.count }
+
+    public mutating func enqueue(_ payload: Element, lane: OutboundFrameLane) {
+        switch lane {
+        case .audio:
+            var audioCount = entries.reduce(0) { $0 + ($1.lane == .audio ? 1 : 0) }
+            while audioCount >= maxAudioFrames,
+                  let oldestIdx = entries.firstIndex(where: { $0.lane == .audio }) {
+                entries.remove(at: oldestIdx)
+                droppedAudioCount += 1
+                audioCount -= 1
+            }
+        case .video:
+            var videoCount = entries.reduce(0) { $0 + ($1.lane == .video ? 1 : 0) }
+            while videoCount >= maxVideoFrames,
+                  let oldestIdx = entries.firstIndex(where: { $0.lane == .video }) {
+                entries.remove(at: oldestIdx)
+                droppedVideoCount += 1
+                videoCount -= 1
+            }
+        case .control:
+            break
+        }
+        entries.append(Entry(lane: lane, payload: payload))
+    }
+
+    public mutating func popNext() -> Entry? {
+        guard !entries.isEmpty else { return nil }
+        // Prioritize urgent control/tool messages ahead of queued media while maintaining strict FIFO within each lane
+        if let controlIdx = entries.firstIndex(where: { $0.lane == .control }) {
+            return entries.remove(at: controlIdx)
+        }
+        return entries.removeFirst()
+    }
+
+    public mutating func removeAll() {
+        entries.removeAll()
+    }
+}
+
+private final class WebSocketDelegateBridge: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+    private let onOpen: @Sendable () -> Void
+    private let onClose: @Sendable (URLSessionWebSocketTask.CloseCode, String?) -> Void
+
+    init(
+        onOpen: @escaping @Sendable () -> Void,
+        onClose: @escaping @Sendable (URLSessionWebSocketTask.CloseCode, String?) -> Void
+    ) {
+        self.onOpen = onOpen
+        self.onClose = onClose
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        webSocketTask: URLSessionWebSocketTask,
+        didOpenWithProtocol protocol: String?
+    ) {
+        onOpen()
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        webSocketTask: URLSessionWebSocketTask,
+        didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
+        reason: Data?
+    ) {
+        let reasonText = reason.flatMap { String(data: $0, encoding: .utf8) }
+        onClose(closeCode, reasonText)
+    }
+}
+
 /// Raw `v1beta` `BidiGenerateContent` WebSocket client for `models/gemini-4-live`.
+/// - Tracks actual socket open (`URLSessionWebSocketDelegate`) and `isSetupComplete` separately.
+/// - Serializes ALL outbound WebSocket sends through a single bounded FIFO drain loop (eliminating actor-reentrant
+///   out-of-order PCM scrambling and applying drop-oldest backpressure on stale realtime media).
+/// - Explicitly logs and emits `.error` events on JSON decode errors or server error frames (never silently swallows `try?`).
 public actor GeminiLiveClient {
+    private static let logger = Logger(subsystem: "dev.openskydive.core", category: "GeminiLiveClient")
+
+    private struct QueuedMessage: Sendable {
+        let text: String
+        let completion: CheckedContinuation<Void, Error>?
+    }
+
     private let endpoint: String
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
     private var urlSession: URLSession?
+    private var delegateBridge: WebSocketDelegateBridge?
     private var webSocketTask: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
+    private var sendDrainTask: Task<Void, Never>?
     private var eventContinuation: AsyncStream<GeminiLiveEvent>.Continuation?
 
+    private var sendBuffer = BoundedFIFOSendBuffer<QueuedMessage>()
+    private var sendSignalWaiter: CheckedContinuation<Void, Never>?
+    private var setupCompleteWaiters: [CheckedContinuation<Bool, Never>] = []
+    private var didEmitDisconnect: Bool = false
+
     public private(set) var isConnected: Bool = false
+    public private(set) var isSocketOpen: Bool = false
+    public private(set) var isSetupComplete: Bool = false
     public private(set) var lastResumptionHandle: String?
 
     public init(endpoint: String = OpenSkyDiveConstants.liveWebSocketEndpoint) {
@@ -79,28 +206,71 @@ public actor GeminiLiveClient {
         sessionConfig.timeoutIntervalForRequest = 30
         sessionConfig.timeoutIntervalForResource = 3600
 
-        let session = URLSession(configuration: sessionConfig)
+        let bridge = WebSocketDelegateBridge(
+            onOpen: { [weak self] in
+                Task { [weak self] in
+                    await self?.handleSocketDidOpen()
+                }
+            },
+            onClose: { [weak self] code, reason in
+                Task { [weak self] in
+                    await self?.handleSocketDidClose(code: code, reason: reason)
+                }
+            }
+        )
+
+        let session = URLSession(configuration: sessionConfig, delegate: bridge, delegateQueue: nil)
         let wsTask = session.webSocketTask(with: url)
-        // Default 1MB limit can be exceeded by large multimodal server events; raise to 16MB.
         wsTask.maximumMessageSize = 16 * 1024 * 1024
 
         let (stream, continuation) = AsyncStream<GeminiLiveEvent>.makeStream()
+        self.delegateBridge = bridge
         self.urlSession = session
         self.webSocketTask = wsTask
         self.eventContinuation = continuation
         self.isConnected = true
+        self.isSocketOpen = false
+        self.isSetupComplete = false
+        self.didEmitDisconnect = false
+        self.sendBuffer.removeAll()
 
         wsTask.resume()
-        continuation.yield(.connected)
 
-        // Start receive loop before sending setup so setupComplete is never missed.
+        // Start dedicated FIFO send loop and receive loop before queueing setup so setupComplete is never missed.
+        self.sendDrainTask = Task<Void, Never> { [weak self] in
+            guard let self else { return }
+            await self.runSendDrainLoop(task: wsTask)
+        }
         self.receiveTask = Task<Void, Never> { [weak self] in
             guard let self else { return }
             await self.runReceiveLoop(task: wsTask)
         }
 
-        try await sendMessage(config.makeSetupMessage())
+        try await sendMessage(config.makeSetupMessage(), lane: .control, requireSetupComplete: false)
         return stream
+    }
+
+    /// Suspends until `setupComplete` arrives, disconnect occurs, or `timeoutSeconds` elapses.
+    public func waitForSetupComplete(timeoutSeconds: Double = 10.0) async -> Bool {
+        if isSetupComplete { return true }
+        if !isConnected { return false }
+
+        let clampedMs = max(100, Int((timeoutSeconds * 1000).rounded()))
+        return await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                await self.registerSetupWaiter()
+            }
+            group.addTask {
+                try? await Task.sleep(for: .milliseconds(clampedMs))
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            if !first {
+                self.resolveAllSetupWaiters(false)
+            }
+            return first
+        }
     }
 
     public func disconnect(
@@ -108,6 +278,16 @@ public actor GeminiLiveClient {
         reason: String = "Client closed"
     ) async {
         isConnected = false
+        isSocketOpen = false
+        isSetupComplete = false
+        didEmitDisconnect = true
+
+        resolveAllSetupWaiters(false)
+        failAllPendingSends(with: GeminiLiveClientError.notConnected)
+        wakeSendDrainLoop()
+
+        sendDrainTask?.cancel()
+        sendDrainTask = nil
         receiveTask?.cancel()
         receiveTask = nil
 
@@ -118,6 +298,7 @@ public actor GeminiLiveClient {
 
         urlSession?.invalidateAndCancel()
         urlSession = nil
+        delegateBridge = nil
 
         eventContinuation?.finish()
         eventContinuation = nil
@@ -127,7 +308,33 @@ public actor GeminiLiveClient {
         lastResumptionHandle = nil
     }
 
-    // MARK: - Outbound Messages
+    // MARK: - Outbound Messages (Strictly Serialized FIFO)
+
+    /// Enqueues a 16kHz PCM audio chunk onto the bounded FIFO audio lane (non-blocking; drop-oldest on stall).
+    public func enqueueAudioPCM16k(_ pcmData: Data) {
+        guard !pcmData.isEmpty, isConnected, isSetupComplete else { return }
+        let msg = BidiClientMessage(
+            realtimeInput: BidiGenerateContentRealtimeInput(
+                audio: BidiBlob(mimeType: OpenSkyDiveConstants.inputAudioMimeType, rawData: pcmData)
+            )
+        )
+        guard let text = try? encodeMessageText(msg) else { return }
+        sendBuffer.enqueue(QueuedMessage(text: text, completion: nil), lane: .audio)
+        wakeSendDrainLoop()
+    }
+
+    /// Enqueues a JPEG video frame onto the bounded FIFO video lane (non-blocking; drop-oldest on stall).
+    public func enqueueVideoJPEG(_ jpegData: Data) {
+        guard !jpegData.isEmpty, isConnected, isSetupComplete else { return }
+        let msg = BidiClientMessage(
+            realtimeInput: BidiGenerateContentRealtimeInput(
+                video: BidiBlob(mimeType: OpenSkyDiveConstants.videoMimeType, rawData: jpegData)
+            )
+        )
+        guard let text = try? encodeMessageText(msg) else { return }
+        sendBuffer.enqueue(QueuedMessage(text: text, completion: nil), lane: .video)
+        wakeSendDrainLoop()
+    }
 
     public func sendAudioPCM16k(_ pcmData: Data) async throws {
         guard !pcmData.isEmpty else { return }
@@ -136,14 +343,14 @@ public actor GeminiLiveClient {
                 audio: BidiBlob(mimeType: OpenSkyDiveConstants.inputAudioMimeType, rawData: pcmData)
             )
         )
-        try await sendMessage(msg)
+        try await sendMessage(msg, lane: .audio, requireSetupComplete: true)
     }
 
     public func sendAudioStreamEnd() async throws {
         let msg = BidiClientMessage(
             realtimeInput: BidiGenerateContentRealtimeInput(audioStreamEnd: true)
         )
-        try await sendMessage(msg)
+        try await sendMessage(msg, lane: .control, requireSetupComplete: true)
     }
 
     public func sendVideoJPEG(_ jpegData: Data) async throws {
@@ -153,7 +360,7 @@ public actor GeminiLiveClient {
                 video: BidiBlob(mimeType: OpenSkyDiveConstants.videoMimeType, rawData: jpegData)
             )
         )
-        try await sendMessage(msg)
+        try await sendMessage(msg, lane: .video, requireSetupComplete: true)
     }
 
     public func sendText(_ text: String) async throws {
@@ -162,7 +369,7 @@ public actor GeminiLiveClient {
         let msg = BidiClientMessage(
             realtimeInput: BidiGenerateContentRealtimeInput(text: trimmed)
         )
-        try await sendMessage(msg)
+        try await sendMessage(msg, lane: .control, requireSetupComplete: true)
     }
 
     public func sendClientContent(role: String = "user", text: String, turnComplete: Bool) async throws {
@@ -172,7 +379,7 @@ public actor GeminiLiveClient {
                 turnComplete: turnComplete
             )
         )
-        try await sendMessage(msg)
+        try await sendMessage(msg, lane: .control, requireSetupComplete: true)
     }
 
     public func sendToolResponse(responses: [GeminiFunctionResponse]) async throws {
@@ -180,7 +387,7 @@ public actor GeminiLiveClient {
         let msg = BidiClientMessage(
             toolResponse: BidiGenerateContentToolResponse(functionResponses: responses)
         )
-        try await sendMessage(msg)
+        try await sendMessage(msg, lane: .control, requireSetupComplete: true)
     }
 
     public func sendContextUpdate(systemInstruction: String?, tools: [GeminiTool]?) async throws {
@@ -194,13 +401,30 @@ public actor GeminiLiveClient {
                 tools: toolsPayload
             )
         )
-        try await sendMessage(msg)
+        try await sendMessage(msg, lane: .control, requireSetupComplete: true)
     }
 
-    public func sendMessage(_ message: BidiClientMessage) async throws {
-        guard let wsTask = webSocketTask, isConnected else {
+    public func sendMessage(
+        _ message: BidiClientMessage,
+        lane: OutboundFrameLane = .control,
+        requireSetupComplete: Bool = false
+    ) async throws {
+        guard webSocketTask != nil, isConnected else {
             throw GeminiLiveClientError.notConnected
         }
+        if requireSetupComplete && !isSetupComplete {
+            throw GeminiLiveClientError.setupIncomplete
+        }
+        let text = try encodeMessageText(message)
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            sendBuffer.enqueue(QueuedMessage(text: text, completion: cont), lane: lane)
+            wakeSendDrainLoop()
+        }
+    }
+
+    // MARK: - Internal Send Drain & Socket Lifecycle
+
+    private func encodeMessageText(_ message: BidiClientMessage) throws -> String {
         let data: Data
         do {
             data = try encoder.encode(message)
@@ -210,7 +434,93 @@ public actor GeminiLiveClient {
         guard let text = String(data: data, encoding: .utf8) else {
             throw GeminiLiveClientError.encodingFailed("Non-UTF8 JSON output")
         }
-        try await wsTask.send(.string(text))
+        return text
+    }
+
+    private func runSendDrainLoop(task: URLSessionWebSocketTask) async {
+        while !Task.isCancelled {
+            guard let next = sendBuffer.popNext() else {
+                await waitForSendSignal()
+                continue
+            }
+            guard isConnected, webSocketTask === task else {
+                next.payload.completion?.resume(throwing: GeminiLiveClientError.notConnected)
+                break
+            }
+            do {
+                try await task.send(.string(next.payload.text))
+                next.payload.completion?.resume()
+            } catch {
+                next.payload.completion?.resume(throwing: error)
+                if !Task.isCancelled && webSocketTask === task {
+                    Self.logger.error("WebSocket send error: \(error.localizedDescription, privacy: .public)")
+                    eventContinuation?.yield(.error(error.localizedDescription))
+                }
+            }
+        }
+    }
+
+    private func waitForSendSignal() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            if !sendBuffer.isEmpty || Task.isCancelled || !isConnected {
+                cont.resume()
+            } else {
+                sendSignalWaiter = cont
+            }
+        }
+    }
+
+    private func wakeSendDrainLoop() {
+        if let waiter = sendSignalWaiter {
+            sendSignalWaiter = nil
+            waiter.resume()
+        }
+    }
+
+    private func failAllPendingSends(with error: Error) {
+        while let next = sendBuffer.popNext() {
+            next.payload.completion?.resume(throwing: error)
+        }
+    }
+
+    private func registerSetupWaiter() async -> Bool {
+        if isSetupComplete { return true }
+        if !isConnected { return false }
+        return await withCheckedContinuation { cont in
+            setupCompleteWaiters.append(cont)
+        }
+    }
+
+    private func resolveAllSetupWaiters(_ value: Bool) {
+        let pending = setupCompleteWaiters
+        setupCompleteWaiters.removeAll()
+        for waiter in pending {
+            waiter.resume(returning: value)
+        }
+    }
+
+    private func handleSocketDidOpen() {
+        guard isConnected else { return }
+        isSocketOpen = true
+        eventContinuation?.yield(.connected)
+    }
+
+    private func handleSocketDidClose(code: URLSessionWebSocketTask.CloseCode, reason: String?) {
+        let codeVal = code != .invalid ? code.rawValue : nil
+        emitDisconnectIfNeeded(code: codeVal, reason: reason)
+    }
+
+    private func emitDisconnectIfNeeded(code: Int?, reason: String?) {
+        guard !didEmitDisconnect else { return }
+        didEmitDisconnect = true
+        isConnected = false
+        isSocketOpen = false
+        isSetupComplete = false
+        resolveAllSetupWaiters(false)
+        failAllPendingSends(with: GeminiLiveClientError.notConnected)
+        wakeSendDrainLoop()
+        eventContinuation?.yield(.disconnected(code: code, reason: reason))
+        eventContinuation?.finish()
     }
 
     // MARK: - Receive Loop
@@ -235,20 +545,36 @@ public actor GeminiLiveClient {
                 let closeCode = task.closeCode != .invalid ? task.closeCode.rawValue : nil
                 let reason = task.closeReason.flatMap { String(data: $0, encoding: .utf8) }
                 let detail = reason?.isEmpty == false ? reason! : error.localizedDescription
-                isConnected = false
-                eventContinuation?.yield(.disconnected(code: closeCode, reason: detail))
-                eventContinuation?.finish()
+                Self.logger.warning("Gemini Live WS disconnected (code=\(closeCode ?? -1)): \(detail, privacy: .public)")
+                emitDisconnectIfNeeded(code: closeCode, reason: detail)
                 break
             }
         }
     }
 
     private func handleRawServerPayload(_ data: Data) {
-        guard let message = try? decoder.decode(BidiServerMessage.self, from: data) else {
+        let message: BidiServerMessage
+        do {
+            message = try decoder.decode(BidiServerMessage.self, from: data)
+        } catch {
+            let preview = String(data: data.prefix(240), encoding: .utf8) ?? "<binary \(data.count)B>"
+            Self.logger.error("Failed to decode BidiServerMessage: \(error.localizedDescription, privacy: .public) | payload=\(preview, privacy: .public)")
+            eventContinuation?.yield(.error(L10n.t(
+                "Gemini 响应解码失败：\(error.localizedDescription)",
+                "Failed to decode Gemini Live server message: \(error.localizedDescription)"
+            )))
             return
         }
 
+        if let serverError = message.error {
+            let errText = serverError.message ?? serverError.status ?? "Server error (\(serverError.code ?? -1))"
+            Self.logger.error("Gemini Live server error: \(errText, privacy: .public)")
+            eventContinuation?.yield(.error(errText))
+        }
+
         if message.setupComplete != nil {
+            isSetupComplete = true
+            resolveAllSetupWaiters(true)
             eventContinuation?.yield(.setupComplete)
         }
 
@@ -291,6 +617,8 @@ public actor GeminiLiveClient {
                        let pcm = Data(base64Encoded: inline.data),
                        !pcm.isEmpty {
                         eventContinuation?.yield(.audioPCM24k(pcm))
+                    } else if let text = part.text, !text.isEmpty, part.thought != true {
+                        eventContinuation?.yield(.modelText(text))
                     }
                 }
             }

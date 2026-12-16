@@ -161,7 +161,7 @@ struct GeminiLiveIntegrationTests {
             voice: .kore,
             responseStyle: .cardsAndVoice,
             customInstructions: "Be crisp and accurate.",
-            proactiveVideo: true
+            proactiveVideo: false
         )
 
         let stream = try await client.connect(apiKey: apiKey, config: config)
@@ -195,7 +195,7 @@ struct GeminiLiveIntegrationTests {
             }
         }
 
-        // 1. Wait for setupComplete (verifies all 28 unified Skydive + Desktop CU tool declarations are accepted live!)
+        // 1. Wait for setupComplete (verifies all 34 unified Desktop CU + Native macOS + Skydive tool declarations are accepted live!)
         var gotSetupComplete = false
         for _ in 0..<10 {
             guard let ev = try await nextEvent(timeoutSeconds: 12) else { break }
@@ -208,7 +208,7 @@ struct GeminiLiveIntegrationTests {
                 break
             }
         }
-        #expect(gotSetupComplete, "Expected setupComplete from models/gemini-4-live with 28 unified declarations")
+        #expect(gotSetupComplete, "Expected setupComplete from models/gemini-4-live with 34 unified declarations")
 
         // 2. Send synthetic desktop JPEG (two frames so live video buffer settles cleanly) + click command -> expect accurate click(750, 750)
         try await client.sendVideoJPEG(initialJPEG)

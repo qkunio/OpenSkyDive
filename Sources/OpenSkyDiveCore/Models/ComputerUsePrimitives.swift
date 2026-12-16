@@ -254,6 +254,14 @@ public enum ComputerUseAction: Sendable, Equatable {
     )
     case clearAnnotations(intent: String)
 
+    // Native macOS Fast-Path Automation & Semantic Context primitives (6 tools)
+    case openApplication(name: String, intent: String)
+    case getActiveWindowContext(intent: String)
+    case clipboardGet(intent: String)
+    case clipboardSet(text: String, intent: String)
+    case runAppleScript(script: String, intent: String)
+    case runShortcut(name: String, input: String?, intent: String)
+
     // HITL Safety & Yield primitives
     case requestConfirmation(actionSummary: String, reason: String, point: NormalizedPoint?)
     case yieldToUser(reason: String)
@@ -289,6 +297,12 @@ public enum ComputerUseAction: Sendable, Equatable {
         case .closeCameraPreview: return "close_camera_preview"
         case .annotateScreen: return "annotate_screen"
         case .clearAnnotations: return "clear_annotations"
+        case .openApplication: return "open_application"
+        case .getActiveWindowContext: return "get_active_window_context"
+        case .clipboardGet: return "clipboard_get"
+        case .clipboardSet: return "clipboard_set"
+        case .runAppleScript: return "run_applescript"
+        case .runShortcut: return "run_shortcut"
         case .requestConfirmation: return "request_confirmation"
         case .yieldToUser: return "yield_to_user"
         }
@@ -324,7 +338,13 @@ public enum ComputerUseAction: Sendable, Equatable {
              .openCameraPreview(let intent),
              .closeCameraPreview(let intent),
              .annotateScreen(_, _, _, _, _, let intent),
-             .clearAnnotations(let intent):
+             .clearAnnotations(let intent),
+             .openApplication(_, let intent),
+             .getActiveWindowContext(let intent),
+             .clipboardGet(let intent),
+             .clipboardSet(_, let intent),
+             .runAppleScript(_, let intent),
+             .runShortcut(_, _, let intent):
             return intent
         case .requestConfirmation(let summary, _, _):
             return summary
@@ -382,6 +402,12 @@ public enum ComputerUseAction: Sendable, Equatable {
         case .openCameraPreview: return L10n.t("打开实时镜头", "Opening camera")
         case .closeCameraPreview: return L10n.t("关闭实时镜头", "Closing camera")
         case .annotateScreen: return L10n.t("标注屏幕元素", "Highlighting screen")
+        case .openApplication(let name, _): return L10n.t("打开 \(name)", "Opening \(name)")
+        case .getActiveWindowContext: return L10n.t("读取当前窗口", "Reading window context")
+        case .clipboardGet: return L10n.t("读取剪贴板", "Reading clipboard")
+        case .clipboardSet: return L10n.t("写入剪贴板", "Updating clipboard")
+        case .runAppleScript: return L10n.t("执行系统脚本", "Running AppleScript")
+        case .runShortcut(let name, _, _): return L10n.t("运行快捷指令 \(name)", "Running \(name)")
         case .requestConfirmation(let summary, _, _): return summary
         case .yieldToUser: return L10n.t("已暂停 · 你正在控制", "Paused — you have control")
         }
@@ -419,7 +445,9 @@ public enum ComputerUseAction: Sendable, Equatable {
             return p
         case .type, .wait, .pressKey, .keyDown, .keyUp, .hotkey, .takeScreenshot,
              .overlayCheckItem, .overlayClear, .openCameraPreview, .closeCameraPreview,
-             .clearAnnotations, .yieldToUser:
+             .clearAnnotations, .openApplication, .getActiveWindowContext,
+             .clipboardGet, .clipboardSet, .runAppleScript, .runShortcut,
+             .yieldToUser:
             return nil
         }
     }
@@ -428,7 +456,8 @@ public enum ComputerUseAction: Sendable, Equatable {
         switch self {
         case .click, .doubleClick, .tripleClick, .middleClick, .rightClick,
              .mouseDown, .mouseUp, .move, .type, .dragAndDrop, .wait,
-             .pressKey, .keyDown, .keyUp, .hotkey, .scroll:
+             .pressKey, .keyDown, .keyUp, .hotkey, .scroll,
+             .openApplication, .clipboardSet, .runAppleScript, .runShortcut:
             return true
         case .takeScreenshot,
              .overlayTextCard, .overlayArrow, .overlayCircleHighlight,
@@ -436,6 +465,7 @@ public enum ComputerUseAction: Sendable, Equatable {
              .overlayBadgeLabel, .overlayClear,
              .openCameraPreview, .closeCameraPreview,
              .annotateScreen, .clearAnnotations,
+             .getActiveWindowContext, .clipboardGet,
              .requestConfirmation, .yieldToUser:
             return false
         }
@@ -491,6 +521,14 @@ public enum ComputerUseAction: Sendable, Equatable {
             }
             return "\(shape.rawValue)(\(p.x),\(p.y))"
         case .clearAnnotations: return "clear_annotations()"
+        case .openApplication(let name, _): return "open_application(\"\(name)\")"
+        case .getActiveWindowContext: return "get_active_window_context()"
+        case .clipboardGet: return "clipboard_get()"
+        case .clipboardSet(let text, _):
+            let clipped = text.count > 18 ? String(text.prefix(18)) + "…" : text
+            return "clipboard_set(\"\(clipped)\")"
+        case .runAppleScript: return "run_applescript(...)"
+        case .runShortcut(let name, _, _): return "run_shortcut(\"\(name)\")"
         case .requestConfirmation(let summary, _, _): return "confirm(\(summary))"
         case .yieldToUser(let reason): return "yield(\(reason))"
         }
@@ -742,6 +780,32 @@ public enum ComputerUseAction: Sendable, Equatable {
             )
         case "clear_annotations":
             return .clearAnnotations(intent: intent)
+        case "open_application":
+            let appName: String
+            if let primary = args["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !primary.isEmpty {
+                appName = primary
+            } else if let alias = args["app_name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty {
+                appName = alias
+            } else {
+                throw ComputerUseParseError.missingArgument(tool: name, argument: "name")
+            }
+            return .openApplication(name: appName, intent: intent)
+        case "get_active_window_context":
+            return .getActiveWindowContext(intent: intent)
+        case "clipboard_get":
+            return .clipboardGet(intent: intent)
+        case "clipboard_set":
+            guard let text = args["text"]?.stringValue else {
+                throw ComputerUseParseError.missingArgument(tool: name, argument: "text")
+            }
+            return .clipboardSet(text: text, intent: intent)
+        case "run_applescript":
+            let script = try requireString(name, key: "script")
+            return .runAppleScript(script: script, intent: intent)
+        case "run_shortcut":
+            let shortcutName = try requireString(name, key: "name")
+            let input = args["input"]?.stringValue
+            return .runShortcut(name: shortcutName, input: input, intent: intent)
         case "request_confirmation":
             let summary = args["action_summary"]?.stringValue ?? intent
             let reason = args["reason"]?.stringValue ?? "User confirmation requested."
@@ -827,7 +891,8 @@ public enum SafetyClassifier {
              .overlayBadgeLabel, .overlayClear,
              .openCameraPreview, .closeCameraPreview,
              .annotateScreen, .clearAnnotations,
-             .takeScreenshot, .yieldToUser, .move, .scroll, .wait:
+             .takeScreenshot, .getActiveWindowContext, .clipboardGet,
+             .yieldToUser, .move, .scroll, .wait:
             return .allowed
         default:
             break
@@ -863,7 +928,7 @@ public enum SafetyClassifier {
             }
         }
 
-        // Check dangerous typed shell commands
+        // Check dangerous typed shell commands & AppleScript actions
         if case .type(let text, _, _) = action {
             let lowerText = text.lowercased()
             let dangerousShell = ["rm -rf", "sudo rm", "mkfs", "dd if=", "chmod -r 777", "drop table", "drop database"]
@@ -872,6 +937,20 @@ public enum SafetyClassifier {
                     requiresConfirmation: true,
                     category: .destructiveAction,
                     reason: L10n.t("检测到高风险破坏性命令，需要你的确认。", "Potentially destructive command detected in typed text."),
+                    isBuiltInDecision: false
+                )
+            }
+        }
+        if case .runAppleScript(let script, let intent) = action {
+            let lowerScript = script.lowercased()
+            let dangerousAppleScript = [
+                "do shell script", "delete ", "empty trash", "send ", "rm -rf", "sudo ", "keychain"
+            ]
+            if dangerousAppleScript.contains(where: { lowerScript.contains($0) }) {
+                return SafetyAssessment(
+                    requiresConfirmation: true,
+                    category: inferCategory(from: "\(lowerScript) \(intent.lowercased())"),
+                    reason: L10n.t("该 AppleScript 涉及系统命令或敏感操作，需要你的确认。", "AppleScript performs a sensitive or system-level operation."),
                     isBuiltInDecision: false
                 )
             }
@@ -970,6 +1049,7 @@ public enum SafetyClassifier {
             return .communicationTool
         }
         if lower.contains("delete") || lower.contains("trash") || lower.contains("erase") || lower.contains("remove")
+            || lower.contains("rm -rf") || lower.contains("sudo rm") || lower.contains("mkfs") || lower.contains("dd if=")
             || lower.contains("删除") || lower.contains("废纸篓") || lower.contains("抹掉") {
             return .destructiveAction
         }
@@ -1001,30 +1081,60 @@ public enum VoiceConfirmationMatcher {
     private static let negativePhrases: [String] = [
         "don't", "dont", "do not", "cancel", "stop", "abort", "never mind", "nevermind",
         "no", "nope", "nah", "reject", "decline", "wait",
-        "算了", "取消", "不要", "别发", "停止", "停", "不用", "不行", "不好", "不可以", "不"
+        "算了", "取消", "不要", "别发", "别点", "别删", "停止", "停下", "停", "不用", "不行", "不好", "不可以", "不对", "不发", "别"
     ]
 
-    private static let affirmativePhrases: [String] = [
+    /// Unambiguous English word-boundary affirmative phrases (NEVER matched on interim ASR).
+    private static let englishAffirmativePhrases: [String] = [
         "go ahead", "send it", "do it", "yes", "yeah", "yep", "yup", "confirm",
-        "approve", "approved", "proceed", "okay", "ok", "sure", "please send", "hit send",
-        "好的", "好", "发吧", "发送", "确认", "继续", "执行", "可以", "行", "同意", "没问题"
+        "approve", "approved", "proceed", "okay", "ok", "sure", "please send", "hit send"
     ]
 
-    public static func match(_ transcript: String) -> VoiceConfirmationDecision? {
+    /// Multi-character unambiguous Chinese affirmative phrases (never bare single-char "好"/"行" inside words like "好像不对"!).
+    private static let chineseAffirmativePhrases: [String] = [
+        "好的", "发吧", "确认发送", "立即发送", "确认执行", "确认删除", "可以发", "可以执行",
+        "确认", "继续执行", "同意", "没问题", "好的发吧", "好吧"
+    ]
+
+    /// Single-character / short Chinese confirmations valid ONLY when the ENTIRE finalized utterance matches exactly.
+    private static let chineseExactUtteranceAffirmatives: Set<String> = [
+        "好", "好的", "好呀", "好啊", "行", "行吧", "可以", "对", "是的", "发", "发送", "执行", "继续"
+    ]
+
+    /// Evaluates a voice transcript for safety confirmation.
+    /// - Safety rule: NEVER returns `.approve` when `isInterim == true` (partial speech like "好像…" from "好像不对，别发"
+    ///   must NEVER trigger destructive actions!). Rejection phrases ARE honored immediately even on interim transcripts.
+    public static func match(_ transcript: String, isInterim: Bool = false) -> VoiceConfirmationDecision? {
         let cleaned = transcript
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
             .replacingOccurrences(of: "…", with: "")
-            .trimmingCharacters(in: .punctuationCharacters)
+            .trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
         guard !cleaned.isEmpty else { return nil }
 
-        // Check negative phrases first so "no, don't send it" is always rejected safely.
+        // Check negative phrases first (both interim and finalized) so "no, don't send it" / "好像不对" is always rejected safely.
         for phrase in negativePhrases {
             if matchesPhrase(phrase, in: cleaned) {
                 return .reject
             }
         }
-        for phrase in affirmativePhrases {
+        // Bare standalone "不" rejects cleanly without breaking unrelated words
+        if cleaned == "不" {
+            return .reject
+        }
+
+        // CRITICAL SAFETY: Never approve an irreversible action on an incomplete interim ASR hypothesis!
+        guard !isInterim else { return nil }
+
+        if chineseExactUtteranceAffirmatives.contains(cleaned) {
+            return .approve
+        }
+        for phrase in chineseAffirmativePhrases {
+            if cleaned.contains(phrase) {
+                return .approve
+            }
+        }
+        for phrase in englishAffirmativePhrases {
             if matchesPhrase(phrase, in: cleaned) {
                 return .approve
             }

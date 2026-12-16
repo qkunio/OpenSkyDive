@@ -4,7 +4,8 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 
-/// Native macOS TCC permission inspection, system prompt triggering, and System Settings deep links.
+/// Native macOS TCC permission inspection, system prompt triggering, System Settings deep links,
+/// and clean `.app` relaunch helper (needed on macOS 15+ after granting Screen Recording).
 public final class PermissionService: PermissionChecking, Sendable {
     public init() {}
 
@@ -73,6 +74,20 @@ public final class PermissionService: PermissionChecking, Sendable {
         guard let url = URL(string: urlString) else { return }
         Task { @MainActor in
             NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Spawns a fresh instance of the running `.app` bundle after a brief delay and terminates the current process,
+    /// allowing macOS 15+ Screen Recording TCC grants to activate immediately.
+    public func relaunchApp() {
+        let bundlePath = Bundle.main.bundleURL.path
+        Task { @MainActor in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+            let escaped = bundlePath.replacingOccurrences(of: "'", with: "'\\''")
+            proc.arguments = ["-c", "sleep 0.35; open -n '\(escaped)'"]
+            try? proc.run()
+            NSApp.terminate(nil)
         }
     }
 }

@@ -5,7 +5,8 @@ set -euo pipefail
 # Usage:
 #   ./scripts/build-app.sh [--release|--debug] [--run] [--sign <identity>] [--no-werror]
 # Environment:
-#   SIGN_IDENTITY  Code-signing identity (defaults to "-" for ad-hoc signing)
+#   SIGN_IDENTITY  Code-signing identity (auto-detects "OpenSkyDive Dev" or
+#                  valid "Apple Development" cert; falls back to "-" ad-hoc)
 #   GEMINI_API_KEY Forwarded to the launched app when --run is passed
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -13,7 +14,11 @@ cd "$ROOT_DIR"
 
 CONFIG="release"
 DO_RUN=false
-SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+SIGN_IDENTITY="${SIGN_IDENTITY:-}"
+SIGN_EXPLICIT=false
+if [[ -n "$SIGN_IDENTITY" ]]; then
+  SIGN_EXPLICIT=true
+fi
 WERROR=true
 
 while [[ $# -gt 0 ]]; do
@@ -32,6 +37,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --sign)
       SIGN_IDENTITY="${2:?Missing identity after --sign}"
+      SIGN_EXPLICIT=true
       shift 2
       ;;
     --no-werror)
@@ -358,7 +364,44 @@ plutil -lint "$APP_DIR/Contents/Info.plist"
 plutil -lint "$APP_DIR/Contents/Resources/en.lproj/InfoPlist.strings"
 plutil -lint "$APP_DIR/Contents/Resources/zh-Hans.lproj/InfoPlist.strings"
 
-echo "==> Code-signing with identity: ${SIGN_IDENTITY}..."
+detect_signing_identity() {
+  local identities
+  identities="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+
+  # 1. Prefer dedicated local self-signed dev certificate ("OpenSkyDive Dev")
+  if printf '%s\n' "$identities" | grep -q '"OpenSkyDive Dev"'; then
+    printf '%s\n' "OpenSkyDive Dev"
+    return 0
+  fi
+
+  # 2. Otherwise use the first valid Apple Development certificate in Keychain
+  local apple_dev
+  apple_dev="$(printf '%s\n' "$identities" | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -n 1 || true)"
+  if [[ -n "$apple_dev" ]]; then
+    printf '%s\n' "$apple_dev"
+    return 0
+  fi
+
+  # 3. Fallback to ad-hoc signing
+  printf '%s\n' "-"
+}
+
+if [[ "$SIGN_EXPLICIT" != "true" ]]; then
+  SIGN_IDENTITY="$(detect_signing_identity)"
+fi
+
+if [[ "$SIGN_IDENTITY" == "-" ]]; then
+  echo "==> Code-signing with ad-hoc identity (-)..."
+  echo "    Note: Ad-hoc signatures change CDHash on every rebuild, which resets macOS"
+  echo "          Screen Recording & Accessibility (TCC) permissions."
+  echo "    Tip:  Create a local self-signed Code Signing certificate named"
+  echo "          \"OpenSkyDive Dev\" in Keychain Access (Certificate Assistant ->"
+  echo "          Create a Certificate -> Code Signing) and re-run this script"
+  echo "          so permissions persist automatically across rebuilds."
+else
+  echo "==> Code-signing with persistent identity: ${SIGN_IDENTITY}..."
+  echo "    (macOS TCC permissions will persist across rebuilds)"
+fi
 codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_DIR"
 codesign --verify --deep --strict --verbose=2 "$APP_DIR"
 

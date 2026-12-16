@@ -20,6 +20,7 @@ struct SafetyAndTakeoverTests {
             (.type(text: "sudo rm -rf /tmp/test", pressEnter: true, intent: "Run cleanup"), .destructiveAction),
             (.hotkey(keys: ["Command", "Backspace"], intent: "Move file to trash"), .destructiveAction),
             (.hotkey(keys: ["Command", "Return"], intent: "Send email reply"), .communicationTool),
+            (.runAppleScript(script: "do shell script \"rm -rf /tmp/foo\"", intent: "Delete folder"), .destructiveAction),
             (.requestConfirmation(actionSummary: "Wire funds", reason: "Payment transfer", point: NormalizedPoint(x: 500, y: 500)), .financialTransactions)
         ]
 
@@ -81,24 +82,87 @@ struct SafetyAndTakeoverTests {
         #expect(blockEval.isBuiltInDecision == true)
     }
 
-    // MARK: - Voice Confirmation Matcher
+    // MARK: - Voice Confirmation Matcher (Finalized-Only Approval Safety)
 
-    @Test("Matches English and Chinese affirmative/negative voice confirmation phrases with negative safety precedence")
+    @Test("Finalized-only voice confirmation rejects interim approvals and prevents bare '好'/'行' substring false positives")
     func voiceConfirmationMatching() {
-        let approves = ["yes", "Yes!", "go ahead", "Go ahead and send it", "confirm", "ok", "okay", "do it", "好的", "发吧", "确认"]
+        // 1. Interim transcripts MUST NEVER approve (even for unambiguous phrases like "yes" or "好的")!
+        let interimCandidates = ["yes", "Yes!", "go ahead", "ok", "好", "好的", "行", "确认", "好像"]
+        for phrase in interimCandidates {
+            #expect(VoiceConfirmationMatcher.match(phrase, isInterim: true) == nil, "Interim transcript '\(phrase)' must NEVER approve")
+        }
+
+        // 2. Rejections STILL fire immediately on interim transcripts for fail-safe cancellation!
+        let interimRejects = ["no", "cancel", "stop", "不要", "取消", "算了", "好像不对", "别发"]
+        for phrase in interimRejects {
+            #expect(VoiceConfirmationMatcher.match(phrase, isInterim: true) == .reject, "Expected fail-safe interim .reject for '\(phrase)'")
+        }
+
+        // 3. Finalized affirmative phrases approve cleanly
+        let approves = ["yes", "Yes!", "go ahead", "Go ahead and send it", "confirm", "ok", "okay", "do it", "好", "行", "好的", "发吧", "确认", "可以"]
         for phrase in approves {
-            #expect(VoiceConfirmationMatcher.match(phrase) == .approve, "Expected .approve for '\(phrase)'")
+            #expect(VoiceConfirmationMatcher.match(phrase, isInterim: false) == .approve, "Expected .approve for finalized '\(phrase)'")
         }
 
-        let rejects = ["no", "cancel", "stop", "don't", "do not send it", "no, go ahead", "wait", "算了", "取消", "不要"]
+        // 4. Finalized negative phrases ALWAYS win over affirmative words
+        let rejects = ["no", "cancel", "stop", "don't", "do not send it", "no, go ahead", "wait", "算了", "取消", "不要", "好像不对", "不行", "不好"]
         for phrase in rejects {
-            #expect(VoiceConfirmationMatcher.match(phrase) == .reject, "Expected .reject for '\(phrase)'")
+            #expect(VoiceConfirmationMatcher.match(phrase, isInterim: false) == .reject, "Expected .reject for '\(phrase)'")
         }
 
-        let neutral = ["", "   ", "what is the weather?", "change the color to blue", "yesterday"]
+        // 5. Ambiguous/neutral phrases containing '好' or '行' as substrings MUST NOT false-positive approve!
+        let neutral = ["", "   ", "what is the weather?", "change the color to blue", "yesterday", "好像", "好像是这样", "执行一下看看", "不好说吗", "你好"]
         for phrase in neutral {
-            #expect(VoiceConfirmationMatcher.match(phrase) == nil, "Expected nil for '\(phrase)'")
+            #expect(VoiceConfirmationMatcher.match(phrase, isInterim: false) != .approve, "Must NEVER approve neutral/ambiguous phrase '\(phrase)'")
         }
+    }
+
+    @Test("ApprovedActionToken deduplicates follow-up high-stakes action within 10s window and expires cleanly")
+    func approvedActionTokenDeduplication() {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let token = ApprovedActionToken(
+            category: .communicationTool,
+            actionSummary: "Send email",
+            normalizedPoint: NormalizedPoint(x: 720, y: 680),
+            approvedAt: t0
+        )
+
+        let nearbyClick = ComputerUseAction.click(point: NormalizedPoint(x: 735, y: 690), intent: "Send email")
+        #expect(token.matches(action: nearbyClick, category: .communicationTool, at: t0.addingTimeInterval(3.0)) == true)
+
+        // Expired after > 10s
+        #expect(token.matches(action: nearbyClick, category: .communicationTool, at: t0.addingTimeInterval(11.0)) == false)
+
+        // Different category & far-away click without matching summary must NOT match
+        let unrelatedDelete = ComputerUseAction.click(point: NormalizedPoint(x: 120, y: 120), intent: "Delete archive")
+        #expect(token.matches(action: unrelatedDelete, category: .destructiveAction, at: t0.addingTimeInterval(2.0)) == false)
+
+        // Explicit second request_confirmation must NEVER be bypassed by an earlier token
+        let secondPrompt = ComputerUseAction.requestConfirmation(actionSummary: "Send email", reason: "Second send", point: NormalizedPoint(x: 720, y: 680))
+        #expect(token.matches(action: secondPrompt, category: .communicationTool, at: t0.addingTimeInterval(1.0)) == false)
+    }
+
+    @Test("ComputerUseExecutor throws typed accessibilityPermissionRequired instead of silently faking ok when untrusted")
+    func executorChecksAccessibilityTrustBeforeActuation() async throws {
+        let untrustedExecutor = ComputerUseExecutor(trustCheck: { false })
+        let bounds = CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+        await #expect(throws: ComputerUseExecutionError.accessibilityPermissionRequired) {
+            try await untrustedExecutor.execute(
+                .click(point: NormalizedPoint(x: 500, y: 500), intent: "Click button"),
+                in: bounds,
+                speed: .fast,
+                onOverlayEffect: { _ in }
+            )
+        }
+
+        // Pure wait does not post HID CGEvents and succeeds even without Accessibility
+        try await untrustedExecutor.execute(
+            .wait(seconds: 0, intent: "Brief pause"),
+            in: bounds,
+            speed: .fast,
+            onOverlayEffect: { _ in }
+        )
     }
 
     // MARK: - Physical Mouse Takeover, Confirmation Tab/Esc & Double-Escape Abort Detector
