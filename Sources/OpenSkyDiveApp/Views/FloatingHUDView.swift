@@ -9,8 +9,9 @@ import SwiftUI
 /// - **Mode B (`compactOrb`)**: Exact `v2_orb_listening.png` / `v2_acting_pill.png` look — 44×44pt glowing 7-lobe Cloud-Orb
 ///   perched atop a crisp frosted pill `[Listening | Working | <Task>] [● ■]`.
 ///
-/// Uses macOS 15 native `.ultraThinMaterial` inside `Capsule()` / `RoundedRectangle` for razor-sharp edges
-/// with ZERO 1px vertical backdrop edge lines and generous `28pt` shadow padding.
+/// Uses macOS 15 native `.ultraThinMaterial` inside `RoundedRectangle` for razor-sharp edges
+/// with ZERO 1px vertical backdrop edge lines, modest top padding (`8pt`), generous side/bottom shadow padding (`24pt`),
+/// and `.onGeometryChange` size reporting so `FloatingHUDPanel` always pins the top edge cleanly below the menu bar & notch.
 public struct FloatingHUDView: View {
     @Bindable public var orchestrator: OpenSkyDiveOrchestrator
 
@@ -19,6 +20,7 @@ public struct FloatingHUDView: View {
     public let onOpenSettings: () -> Void
     public let onOpenOnboarding: () -> Void
     public let onLayoutChanged: () -> Void
+    public let onContentSizeChanged: (CGSize) -> Void
 
     @State private var draftCommand: String = ""
     @State private var isBarHovered: Bool = false
@@ -32,7 +34,8 @@ public struct FloatingHUDView: View {
         onMinimize: @escaping () -> Void = {},
         onOpenSettings: @escaping () -> Void = {},
         onOpenOnboarding: @escaping () -> Void = {},
-        onLayoutChanged: @escaping () -> Void = {}
+        onLayoutChanged: @escaping () -> Void = {},
+        onContentSizeChanged: @escaping (CGSize) -> Void = { _ in }
     ) {
         self.orchestrator = orchestrator
         self.onRequestTextFocus = onRequestTextFocus
@@ -40,6 +43,7 @@ public struct FloatingHUDView: View {
         self.onOpenSettings = onOpenSettings
         self.onOpenOnboarding = onOpenOnboarding
         self.onLayoutChanged = onLayoutChanged
+        self.onContentSizeChanged = onContentSizeChanged
     }
 
     private var orbState: SkydiveOrbState {
@@ -103,7 +107,7 @@ public struct FloatingHUDView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             Group {
                 switch orchestrator.hudMode {
                 case .expandedBar:
@@ -135,12 +139,24 @@ public struct FloatingHUDView: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        // Generous >=28pt transparent shadow padding on ALL sides so NSPanel NEVER slices drop shadows!
-        .padding(.horizontal, DesignTokens.Geometry.panelShadowPaddingH)
-        .padding(.vertical, DesignTokens.Geometry.panelShadowPaddingV)
+        // Asymmetric transparent shadow padding: modest 8pt top (shadows fall downward y:+8; keeps bar 12pt below menu bar)
+        // and generous 24pt left/right/bottom so drop shadows and hover `×` badges NEVER clip.
+        .padding(.top, FloatingHUDPanel.LayoutMetrics.topPadding)
+        .padding(.bottom, FloatingHUDPanel.LayoutMetrics.bottomPadding)
+        .padding(.horizontal, FloatingHUDPanel.LayoutMetrics.horizontalPadding)
         .fixedSize()
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { _, newSize in
+            onContentSizeChanged(newSize)
+        }
+        // Always top-aligned inside the NSPanel so content NEVER shifts upward or vertically centers on resize.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onAppear {
+            scheduleLayoutRefresh()
+        }
         .onChange(of: orchestrator.hudMode) { _, newMode in
-            onLayoutChanged()
+            scheduleLayoutRefresh()
             if newMode == .expandedBar {
                 onRequestTextFocus()
                 Task { @MainActor in
@@ -152,15 +168,28 @@ public struct FloatingHUDView: View {
             }
         }
         .onChange(of: orchestrator.lifecycleState) { _, _ in
-            onLayoutChanged()
+            scheduleLayoutRefresh()
         }
         .onChange(of: orchestrator.dynamicTaskLabel) { _, _ in
-            onLayoutChanged()
+            scheduleLayoutRefresh()
+        }
+        .onChange(of: orchestrator.lastErrorMessage) { _, _ in
+            scheduleLayoutRefresh()
         }
         .onChange(of: orchestrator.shouldShowWelcomeCard) { _, _ in
-            onLayoutChanged()
+            scheduleLayoutRefresh()
+        }
+        .onChange(of: orchestrator.hasDismissedWelcomeCard) { _, _ in
+            scheduleLayoutRefresh()
         }
         .onChange(of: orchestrator.isDemoPreviewRunning) { _, _ in
+            scheduleLayoutRefresh()
+        }
+    }
+
+    private func scheduleLayoutRefresh() {
+        onLayoutChanged()
+        Task { @MainActor in
             onLayoutChanged()
         }
     }
@@ -681,6 +710,7 @@ private struct FirstRunWelcomeCard: View {
                     Text(L10n.t("试试直接说或输入", "Try asking or typing"))
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: true, vertical: false)
                     Spacer()
                     Button(action: onTryDemo) {
                         HStack(spacing: 4) {
@@ -688,6 +718,7 @@ private struct FirstRunWelcomeCard: View {
                                 .font(.system(size: 10.5, weight: .semibold))
                             Text(L10n.t("播放交互演示", "Visual Demo"))
                                 .font(.system(size: 11.5, weight: .semibold))
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                         .foregroundStyle(DesignTokens.Colors.accentPrimary)
                     }
@@ -708,7 +739,7 @@ private struct FirstRunWelcomeCard: View {
                                     .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                                     .lineLimit(1)
-                                Spacer()
+                                Spacer(minLength: 8)
                                 Image(systemName: "arrow.up.right")
                                     .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundStyle(DesignTokens.Colors.textSecondary)
@@ -725,7 +756,8 @@ private struct FirstRunWelcomeCard: View {
                 }
             }
             .padding(14)
-            .frame(width: 404)
+            .frame(width: 412)
+            .fixedSize(horizontal: false, vertical: true)
             .background(
                 ZStack {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -748,9 +780,11 @@ private struct FirstRunWelcomeCard: View {
                     .frame(width: 20, height: 20)
                     .background(Circle().fill(Color(red: 0.12, green: 0.13, blue: 0.16).opacity(0.88)))
                     .overlay(Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.9))
+                    .shadow(color: Color.black.opacity(0.22), radius: 4, x: 0, y: 1.5)
             }
             .buttonStyle(.plain)
             .offset(x: -7, y: -7)
+            .zIndex(2)
             .opacity(isHovered ? 1.0 : 0.0)
             .animation(.easeOut(duration: 0.14), value: isHovered)
             .help(L10n.t("关闭引导提示", "Dismiss tips"))

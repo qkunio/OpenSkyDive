@@ -366,6 +366,9 @@ echo "==> Built successfully: $APP_DIR"
 ls -lh "$APP_DIR/Contents/MacOS/$APP_NAME" "$APP_DIR/Contents/Resources/AppIcon.icns"
 
 if [[ "$DO_RUN" == "true" ]]; then
+  echo "==> Stopping any running ${APP_NAME} instance..."
+  pkill -x "$APP_NAME" 2>/dev/null || true
+  sleep 0.3
   echo "==> Launching ${APP_NAME}.app..."
   if [[ -n "${GEMINI_API_KEY:-}" ]]; then
     open --env "GEMINI_API_KEY=${GEMINI_API_KEY}" "$APP_DIR"

@@ -171,6 +171,9 @@ public final class AppRuntimeController {
                 },
                 onLayoutChanged: { [weak self] in
                     self?.hudPanel?.updateSizeFittingContent(animated: true)
+                },
+                onContentSizeChanged: { [weak self] size in
+                    self?.hudPanel?.resizeKeepingTopPinned(to: size, animated: true)
                 }
             )
         )
@@ -432,6 +435,7 @@ private struct FloatingHUDContainer: View {
     let onOpenSettings: () -> Void
     let onOpenOnboarding: () -> Void
     let onLayoutChanged: () -> Void
+    let onContentSizeChanged: (CGSize) -> Void
 
     var body: some View {
         FloatingHUDView(
@@ -440,7 +444,8 @@ private struct FloatingHUDContainer: View {
             onMinimize: onMinimize,
             onOpenSettings: onOpenSettings,
             onOpenOnboarding: onOpenOnboarding,
-            onLayoutChanged: onLayoutChanged
+            onLayoutChanged: onLayoutChanged,
+            onContentSizeChanged: onContentSizeChanged
         )
     }
 }
