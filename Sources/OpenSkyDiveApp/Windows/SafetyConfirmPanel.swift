@@ -1,18 +1,20 @@
 import AppKit
 import CoreGraphics
+import OpenSkyDiveCore
 import SwiftUI
 
 /// Contextual in-place Skydive Safety Confirmation Popover panel (`level = .screenSaver + 3`, `sharingType = .readOnly`).
-/// Positioned directly ABOVE the target `(x, y)` button so its downward triangle caret aims straight at the hovered button.
-/// Approves via `Tab` (exact OpenAI Skydive UX), click, or voice; rejects via `Esc` or click.
+/// Positioned directly ABOVE the target `(x, y)` button (or flipped cleanly BELOW when near the top of the display),
+/// passing the exact adaptive `caretEdge: VerticalEdge` (`.bottom` vs `.top`) and horizontal caret offset into
+/// `SafetyConfirmView` so the caret ALWAYS points directly at the target control!
+///
+/// NOTE: Global and local `Tab` / `Esc` confirmation interception is handled centrally by `HumanControlService` —
+/// this panel intentionally installs ZERO duplicate `NSEvent` key monitors.
 @MainActor
 public final class SafetyConfirmPanel: NSPanel {
     private var hostingView: NSHostingView<AnyView>?
-    nonisolated(unsafe) private var localKeyMonitor: Any?
-    nonisolated(unsafe) private var globalKeyMonitor: Any?
 
-    public var onApprove: (() -> Void)?
-    public var onReject: (() -> Void)?
+    public private(set) var lastCaretEdge: VerticalEdge = .bottom
 
     public init<Content: View>(rootView: Content) {
         super.init(
@@ -23,15 +25,6 @@ public final class SafetyConfirmPanel: NSPanel {
         )
         configureWindowProperties()
         setRootView(rootView)
-    }
-
-    deinit {
-        if let local = localKeyMonitor {
-            NSEvent.removeMonitor(local)
-        }
-        if let global = globalKeyMonitor {
-            NSEvent.removeMonitor(global)
-        }
     }
 
     private func configureWindowProperties() {
@@ -53,7 +46,8 @@ public final class SafetyConfirmPanel: NSPanel {
         sharingType = .readOnly
     }
 
-    public override var canBecomeKey: Bool { true }
+    /// Never steal key focus from the target app when the user clicks Approve or Cancel.
+    public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
 
     public func setRootView<Content: View>(_ view: Content) {
@@ -70,18 +64,107 @@ public final class SafetyConfirmPanel: NSPanel {
         }
     }
 
-    /// Presents the dark confirmation popover directly ABOVE normalized `0..999` `(nx, ny)` so its downward caret points at the target.
+    /// Presents `SafetyConfirmView` anchored to `confirmation.normalizedPoint` on `displayID`,
+    /// automatically flipping caret edge (`.bottom` above target, `.top` below target) and clamping
+    /// inside visible screen bounds while keeping the caret aimed cleanly at the target coordinate.
     public func present(
-        nearNormalizedX nx: Int?,
-        y ny: Int?,
-        displayID: CGDirectDisplayID = CGMainDisplayID()
+        confirmation: PendingConfirmation,
+        displayID: CGDirectDisplayID,
+        countdownProgress: Double? = nil,
+        isVoiceArmed: Bool = false,
+        onApprove: @escaping () -> Void,
+        onReject: @escaping () -> Void
     ) {
+        // 1. Render initial layout with `.bottom` caret to measure exact popover dimensions
+        setRootView(
+            SafetyConfirmView(
+                confirmation: confirmation,
+                caretEdge: .bottom,
+                caretHorizontalOffset: 0,
+                countdownProgress: countdownProgress,
+                isVoiceArmed: isVoiceArmed,
+                onApprove: onApprove,
+                onReject: onReject
+            )
+        )
+
         guard let hosting = hostingView else { return }
         hosting.layoutSubtreeIfNeeded()
         let fitting = hosting.fittingSize
         let panelW = max(240, ceil(fitting.width))
         let panelH = max(92, ceil(fitting.height))
 
+        let placement = computePlacement(
+            panelSize: NSSize(width: panelW, height: panelH),
+            normalizedX: confirmation.normalizedPoint?.x,
+            normalizedY: confirmation.normalizedPoint?.y,
+            displayID: displayID
+        )
+        lastCaretEdge = placement.caretEdge
+
+        // 2. Re-render with adaptive caret edge (`.top` when flipped below target) and horizontal offset if clamped
+        if placement.caretEdge != .bottom || abs(placement.caretOffsetX) > 0.5 {
+            setRootView(
+                SafetyConfirmView(
+                    confirmation: confirmation,
+                    caretEdge: placement.caretEdge,
+                    caretHorizontalOffset: placement.caretOffsetX,
+                    countdownProgress: countdownProgress,
+                    isVoiceArmed: isVoiceArmed,
+                    onApprove: onApprove,
+                    onReject: onReject
+                )
+            )
+            hosting.layoutSubtreeIfNeeded()
+        }
+
+        setFrame(NSRect(origin: placement.origin, size: NSSize(width: panelW, height: panelH)), display: true)
+        orderFrontRegardless()
+    }
+
+    /// Low-level positioning helper returning the resolved caret edge (`.bottom` above target, `.top` below target).
+    @discardableResult
+    public func present(
+        nearNormalizedX nx: Int?,
+        y ny: Int?,
+        displayID: CGDirectDisplayID
+    ) -> VerticalEdge {
+        guard let hosting = hostingView else { return .bottom }
+        hosting.layoutSubtreeIfNeeded()
+        let fitting = hosting.fittingSize
+        let panelW = max(240, ceil(fitting.width))
+        let panelH = max(92, ceil(fitting.height))
+
+        let placement = computePlacement(
+            panelSize: NSSize(width: panelW, height: panelH),
+            normalizedX: nx,
+            normalizedY: ny,
+            displayID: displayID
+        )
+        lastCaretEdge = placement.caretEdge
+        setFrame(NSRect(origin: placement.origin, size: NSSize(width: panelW, height: panelH)), display: true)
+        orderFrontRegardless()
+        return placement.caretEdge
+    }
+
+    public func dismiss() {
+        orderOut(nil)
+    }
+
+    private struct Placement {
+        let origin: NSPoint
+        let caretEdge: VerticalEdge
+        let caretOffsetX: CGFloat
+    }
+
+    private func computePlacement(
+        panelSize: NSSize,
+        normalizedX nx: Int?,
+        normalizedY ny: Int?,
+        displayID: CGDirectDisplayID
+    ) -> Placement {
+        let panelW = panelSize.width
+        let panelH = panelSize.height
         let screen = SpatialOverlayPanel.screen(for: displayID) ?? NSScreen.main ?? NSScreen.screens.first
         let screenFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let visible = screen?.visibleFrame ?? screenFrame
@@ -90,84 +173,55 @@ public final class SafetyConfirmPanel: NSPanel {
         let margin: CGFloat = 12
         let targetGap: CGFloat = 14
 
-        let desiredOrigin: NSPoint
         if let nx, let ny {
             let clampedX = min(max(CGFloat(nx), 0), 999)
             let clampedY = min(max(CGFloat(ny), 0), 999)
             let targetCocoaX = screenFrame.minX + (clampedX / 1000.0) * screenFrame.width
             let targetCocoaY = screenFrame.maxY - (clampedY / 1000.0) * screenFrame.height
 
-            // Downward caret tip sits `padV` above `frame.minY`, so set `minY = targetCocoaY + targetGap - padV`.
+            // Try placing ABOVE target (`.bottom` caret pointing down at target):
+            // Downward caret tip sits `padV` above `frame.minY`.
             let aboveOriginY = targetCocoaY + targetGap - padV
             let fitsAbove = (aboveOriginY + panelH - padV) <= (visible.maxY - margin)
-            let chosenY = fitsAbove
-                ? aboveOriginY
-                : max(visible.minY - padV + margin, targetCocoaY - panelH + padV - targetGap)
+
+            let caretEdge: VerticalEdge
+            let chosenY: CGFloat
+            if fitsAbove {
+                caretEdge = .bottom
+                chosenY = aboveOriginY
+            } else {
+                // Flip BELOW target (`.top` caret pointing up at target):
+                // Upward caret tip sits `padV` below `frame.maxY` -> `frame.maxY = targetCocoaY - targetGap + padV`.
+                caretEdge = .top
+                let belowOriginY = targetCocoaY - targetGap + padV - panelH
+                let minY = visible.minY - padV + margin
+                chosenY = max(minY, belowOriginY)
+            }
 
             let rawX = targetCocoaX - panelW / 2
             let minX = visible.minX - padH + margin
             let maxX = max(minX, visible.maxX + padH - margin - panelW)
             let chosenX = min(max(rawX, minX), maxX)
-            desiredOrigin = NSPoint(x: chosenX, y: chosenY)
-        } else {
-            desiredOrigin = NSPoint(
-                x: visible.midX - panelW / 2,
-                y: visible.maxY - panelH - 86
+
+            // Keep caret aimed squarely at `targetCocoaX` even when the popover body clamps near screen edges
+            let popoverCenterX = chosenX + panelW / 2
+            let maxCaretShift = max(0, (panelW - padH * 2) / 2 - 22)
+            let caretOffsetX = min(max(targetCocoaX - popoverCenterX, -maxCaretShift), maxCaretShift)
+
+            return Placement(
+                origin: NSPoint(x: chosenX, y: chosenY),
+                caretEdge: caretEdge,
+                caretOffsetX: caretOffsetX
             )
-        }
-
-        setFrame(NSRect(origin: desiredOrigin, size: NSSize(width: panelW, height: panelH)), display: true)
-        installKeyMonitors()
-        orderFrontRegardless()
-    }
-
-    public func dismiss() {
-        removeKeyMonitors()
-        orderOut(nil)
-    }
-
-    private func installKeyMonitors() {
-        removeKeyMonitors()
-
-        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.isVisible else { return event }
-            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard mods.isDisjoint(with: [.command, .control, .option]) else { return event }
-            if event.keyCode == 48 { // Plain Tab -> Exact Skydive approve key (never Cmd+Tab)
-                self.onApprove?()
-                return nil
-            }
-            if event.keyCode == 53 { // Plain Escape -> Reject
-                self.onReject?()
-                return nil
-            }
-            return event
-        }
-
-        globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            let code = event.keyCode
-            guard code == 48 || code == 53 else { return }
-            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard mods.isDisjoint(with: [.command, .control, .option]) else { return }
-            Task { @MainActor [weak self] in
-                guard let self, self.isVisible else { return }
-                if code == 48 {
-                    self.onApprove?()
-                } else if code == 53 {
-                    self.onReject?()
-                }
-            }
-        }
-    }
-
-    private func removeKeyMonitors() {
-        if let local = localKeyMonitor {
-            NSEvent.removeMonitor(local)
-            localKeyMonitor = nil
-        }
-        if let global = globalKeyMonitor {
-            NSEvent.removeMonitor(global)
-            globalKeyMonitor = nil
+        } else {
+            return Placement(
+                origin: NSPoint(
+                    x: visible.midX - panelW / 2,
+                    y: visible.maxY - panelH - 86
+                ),
+                caretEdge: .bottom,
+                caretOffsetX: 0
+            )
         }
     }
 }
