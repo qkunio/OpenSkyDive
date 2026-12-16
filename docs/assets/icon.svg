@@ -1,67 +1,100 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
   <defs>
-    <!-- Pale icy-blue macOS HIG squircle surface -->
-    <linearGradient id="sq-bg" x1="512" y1="88" x2="512" y2="936" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F4FAFF"/>
-      <stop offset="52%" stop-color="#E2F2FF"/>
-      <stop offset="100%" stop-color="#C8E6FF"/>
+    <!-- Pale icy-blue macOS HIG Squircle background matching OpenAI Skydive Dock icon -->
+    <linearGradient id="bg-ice" x1="160" y1="100" x2="864" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8FBFF"/>
+      <stop offset="52%" stop-color="#EDF4FE"/>
+      <stop offset="100%" stop-color="#DCE8F9"/>
     </linearGradient>
-    <radialGradient id="sq-ambient" cx="512" cy="480" r="380" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#7CE8FF" stop-opacity="0.48"/>
-      <stop offset="68%" stop-color="#38B6FF" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#295BFF" stop-opacity="0"/>
+    <radialGradient id="bg-halo" cx="512" cy="518" r="370" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5AD8FF" stop-opacity="0.34"/>
+      <stop offset="54%" stop-color="#3F5CFF" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#3F5CFF" stop-opacity="0"/>
     </radialGradient>
-    <!-- Luminous 7-lobe cyan-to-cobalt watercolor cloud gradient -->
-    <radialGradient id="cloud-base" cx="420" cy="360" r="420" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#B8F6FF"/>
-      <stop offset="28%" stop-color="#6FE0FF"/>
-      <stop offset="66%" stop-color="#2FA4FF"/>
-      <stop offset="100%" stop-color="#2458F6"/>
+
+    <!-- Luminous cyan-to-cobalt watercolor core for the 6-puff organic Skydive Cloud-Orb -->
+    <radialGradient id="cloud-core" cx="560" cy="400" r="460" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8DF0FF"/>
+      <stop offset="32%" stop-color="#5AD8FF"/>
+      <stop offset="68%" stop-color="#389BFF"/>
+      <stop offset="100%" stop-color="#3F5CFF"/>
     </radialGradient>
-    <radialGradient id="cloud-sheen" cx="385" cy="325" r="240" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/>
-      <stop offset="60%" stop-color="#C8F7FF" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#2FA4FF" stop-opacity="0"/>
+    <radialGradient id="cloud-cyan-pool" cx="615" cy="360" r="275" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C9F3FF" stop-opacity="0.88"/>
+      <stop offset="55%" stop-color="#5AD8FF" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#5AD8FF" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="cloud-depth" cx="655" cy="690" r="270" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#1E40AF" stop-opacity="0.46"/>
-      <stop offset="100%" stop-color="#295BFF" stop-opacity="0"/>
+    <radialGradient id="cloud-indigo-pool" cx="495" cy="695" r="265" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3F5CFF" stop-opacity="0.72"/>
+      <stop offset="55%" stop-color="#527CCA" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#527CCA" stop-opacity="0"/>
     </radialGradient>
-    <!-- Centered dark-navy rounded pointer triangle -->
-    <linearGradient id="pointer-navy" x1="450" y1="418" x2="600" y2="612" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#16356A"/>
-      <stop offset="55%" stop-color="#0C2148"/>
-      <stop offset="100%" stop-color="#071530"/>
+    <radialGradient id="cloud-top-sheen" cx="410" cy="310" r="250" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.46"/>
+      <stop offset="60%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Up-left (~11 o'clock) rounded macOS pointer dart gradient (#0D4C73 -> #060A52) -->
+    <linearGradient id="ptr-dart" x1="385" y1="372" x2="558" y2="668" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0D4C73"/>
+      <stop offset="56%" stop-color="#08245E"/>
+      <stop offset="100%" stop-color="#060A52"/>
     </linearGradient>
-    <filter id="cloud-shadow" x="120" y="130" width="784" height="790" filterUnits="userSpaceOnUse">
-      <feDropShadow dx="0" dy="26" stdDeviation="30" flood-color="#1D5BD6" flood-opacity="0.34"/>
-      <feDropShadow dx="0" dy="6" stdDeviation="12" flood-color="#38BDF8" flood-opacity="0.32"/>
+
+    <filter id="cloud-drop" x="50" y="50" width="924" height="944" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="18" stdDeviation="24" flood-color="#2052C8" flood-opacity="0.24"/>
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#1C344A" flood-opacity="0.12"/>
     </filter>
-    <filter id="pointer-shadow" x="380" y="380" width="280" height="280" filterUnits="userSpaceOnUse">
-      <feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#06142E" flood-opacity="0.32"/>
+    <filter id="pearl-rim-wide" x="40" y="40" width="944" height="944" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="24"/>
     </filter>
+    <filter id="pearl-rim-mid" x="60" y="60" width="904" height="904" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+    <filter id="ptr-shadow" x="300" y="300" width="440" height="440" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#060A52" flood-opacity="0.24"/>
+    </filter>
+
+    <!-- Verified 6-puff organic asymmetric Skydive Cloud silhouette (809x809 centered at 511.5, 512.5) -->
+    <path id="skydive-cloud-6puff" d="M 603.735230 168.269149 C 672.363228 149.957148 748.612213 167.718147 802.444214 221.551147 C 856.279213 275.387146 874.038258 351.640144 855.726258 420.262146 C 905.904228 470.543049 928.643240 545.455070 908.939240 618.997070 C 889.237240 692.535072 832.083229 746.043070 763.494232 764.497070 C 745.042385 833.084160 691.538338 890.238155 617.996338 909.940155 C 544.460335 929.644155 469.542359 906.897155 419.266358 856.729156 C 350.638207 875.041126 274.389210 857.280098 220.555210 803.449096 C 166.722210 749.613098 148.959221 673.358146 167.272221 604.736145 C 117.097176 554.459114 94.357271 479.549080 114.060171 406.007080 C 133.763170 332.469078 190.920181 278.961080 259.506180 260.507080 C 277.959179 191.922111 331.461174 134.765120 405.005173 115.062121 C 478.547173 95.354721 553.457169 118.099125 603.735230 168.269149 Z"/>
+    <clipPath id="skydive-cloud-clip">
+      <use href="#skydive-cloud-6puff"/>
+    </clipPath>
   </defs>
 
-  <!-- macOS Squircle (848x848 inset 88px) -->
-  <rect x="88" y="88" width="848" height="848" rx="194" fill="url(#sq-bg)"/>
-  <rect x="88" y="88" width="848" height="848" rx="194" fill="url(#sq-ambient)"/>
-  <rect x="91" y="91" width="842" height="842" rx="191" stroke="#FFFFFF" stroke-opacity="0.88" stroke-width="6"/>
-  <rect x="89.5" y="89.5" width="845" height="845" rx="192.5" stroke="#93C5FD" stroke-opacity="0.42" stroke-width="3"/>
+  <!-- macOS HIG Squircle (824x824 inset 100px) -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg-ice)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg-halo)"/>
+  <rect x="102" y="102" width="820" height="820" rx="183" stroke="#FFFFFF" stroke-opacity="0.92" stroke-width="5"/>
 
-  <!-- Soft outer luminous halo behind 7-lobe cloud -->
-  <circle cx="512" cy="512" r="326" fill="#7CE8FF" fill-opacity="0.22"/>
+  <!-- Centered 6-puff luminous pearlescent Cloud-Orb + tilted 11 o'clock pointer dart -->
+  <g transform="translate(512 512) scale(0.81) translate(-511.5 -512.5)">
+    <g filter="url(#cloud-drop)">
+      <!-- Base watercolor interior -->
+      <use href="#skydive-cloud-6puff" fill="url(#cloud-core)"/>
 
-  <!-- 7-lobe scalloped glowing sky-blue Cloud-Orb -->
-  <g filter="url(#cloud-shadow)">
-    <path d="M 512.00 208.00 C 596.59 208.00 600.30 270.38 623.07 281.35 C 645.85 292.32 696.94 256.32 749.68 322.46 C 802.42 388.59 755.96 430.39 761.58 455.03 C 767.21 479.68 827.20 497.18 808.38 579.65 C 789.56 662.12 727.91 651.85 712.15 671.61 C 696.39 691.38 720.11 749.19 643.90 785.89 C 567.69 822.60 537.28 768.00 512.00 768.00 C 486.72 768.00 456.31 822.60 380.10 785.89 C 303.89 749.19 327.61 691.38 311.85 671.61 C 296.09 651.85 234.44 662.12 215.62 579.65 C 196.80 497.18 256.79 479.68 262.42 455.03 C 268.04 430.39 221.58 388.59 274.32 322.46 C 327.06 256.32 378.15 292.32 400.93 281.35 C 423.70 270.38 427.41 208.00 512.00 208.00 Z" fill="url(#cloud-base)"/>
-    <path d="M 512.00 208.00 C 596.59 208.00 600.30 270.38 623.07 281.35 C 645.85 292.32 696.94 256.32 749.68 322.46 C 802.42 388.59 755.96 430.39 761.58 455.03 C 767.21 479.68 827.20 497.18 808.38 579.65 C 789.56 662.12 727.91 651.85 712.15 671.61 C 696.39 691.38 720.11 749.19 643.90 785.89 C 567.69 822.60 537.28 768.00 512.00 768.00 C 486.72 768.00 456.31 822.60 380.10 785.89 C 303.89 749.19 327.61 691.38 311.85 671.61 C 296.09 651.85 234.44 662.12 215.62 579.65 C 196.80 497.18 256.79 479.68 262.42 455.03 C 268.04 430.39 221.58 388.59 274.32 322.46 C 327.06 256.32 378.15 292.32 400.93 281.35 C 423.70 270.38 427.41 208.00 512.00 208.00 Z" fill="url(#cloud-sheen)"/>
-    <path d="M 512.00 208.00 C 596.59 208.00 600.30 270.38 623.07 281.35 C 645.85 292.32 696.94 256.32 749.68 322.46 C 802.42 388.59 755.96 430.39 761.58 455.03 C 767.21 479.68 827.20 497.18 808.38 579.65 C 789.56 662.12 727.91 651.85 712.15 671.61 C 696.39 691.38 720.11 749.19 643.90 785.89 C 567.69 822.60 537.28 768.00 512.00 768.00 C 486.72 768.00 456.31 822.60 380.10 785.89 C 303.89 749.19 327.61 691.38 311.85 671.61 C 296.09 651.85 234.44 662.12 215.62 579.65 C 196.80 497.18 256.79 479.68 262.42 455.03 C 268.04 430.39 221.58 388.59 274.32 322.46 C 327.06 256.32 378.15 292.32 400.93 281.35 C 423.70 270.38 427.41 208.00 512.00 208.00 Z" fill="url(#cloud-depth)"/>
-    <!-- Crisp white inner luminous rim -->
-    <path d="M 512.00 208.00 C 596.59 208.00 600.30 270.38 623.07 281.35 C 645.85 292.32 696.94 256.32 749.68 322.46 C 802.42 388.59 755.96 430.39 761.58 455.03 C 767.21 479.68 827.20 497.18 808.38 579.65 C 789.56 662.12 727.91 651.85 712.15 671.61 C 696.39 691.38 720.11 749.19 643.90 785.89 C 567.69 822.60 537.28 768.00 512.00 768.00 C 486.72 768.00 456.31 822.60 380.10 785.89 C 303.89 749.19 327.61 691.38 311.85 671.61 C 296.09 651.85 234.44 662.12 215.62 579.65 C 196.80 497.18 256.79 479.68 262.42 455.03 C 268.04 430.39 221.58 388.59 274.32 322.46 C 327.06 256.32 378.15 292.32 400.93 281.35 C 423.70 270.38 427.41 208.00 512.00 208.00 Z" stroke="#FFFFFF" stroke-opacity="0.74" stroke-width="11"/>
-  </g>
+      <g clip-path="url(#skydive-cloud-clip)">
+        <!-- Orbiting cyan & deep cobalt-indigo watercolor pools (circular bounds >= gradient radii for zero seam) -->
+        <circle cx="615" cy="360" r="285" fill="url(#cloud-cyan-pool)"/>
+        <circle cx="495" cy="695" r="275" fill="url(#cloud-indigo-pool)"/>
+        <circle cx="410" cy="310" r="260" fill="url(#cloud-top-sheen)"/>
 
-  <!-- Centered dark-navy rounded pointer triangle -->
-  <g filter="url(#pointer-shadow)">
-    <path d="M 454 416 C 454 398 474 388 490 397 L 610 468 C 626 477 626 501 610 510 L 490 581 C 474 590 454 580 454 562 Z" transform="rotate(-14 522 496) translate(-4 14)" fill="url(#pointer-navy)" stroke="#7DD3FC" stroke-opacity="0.34" stroke-width="4"/>
+        <!-- Signature luminous pearlescent white outer rim melting smoothly inward -->
+        <use href="#skydive-cloud-6puff" fill="none" stroke="#FFFFFF" stroke-opacity="0.95" stroke-width="116" filter="url(#pearl-rim-wide)"/>
+        <use href="#skydive-cloud-6puff" fill="none" stroke="#FFFFFF" stroke-opacity="0.96" stroke-width="46" filter="url(#pearl-rim-mid)"/>
+        <use href="#skydive-cloud-6puff" fill="none" stroke="#F4FAFF" stroke-opacity="0.90" stroke-width="14"/>
+      </g>
+
+      <!-- Crisp cool-silver refractive outer contour hairline -->
+      <use href="#skydive-cloud-6puff" fill="none" stroke="#92AFD6" stroke-opacity="0.82" stroke-width="7"/>
+      <use href="#skydive-cloud-6puff" fill="none" stroke="#FFFFFF" stroke-opacity="0.72" stroke-width="2.5"/>
+    </g>
+
+    <!-- Up-left (~11 o'clock) tail-less rounded macOS pointer dart -->
+    <g filter="url(#ptr-shadow)">
+      <path d="M 376.9266 449.1719 A 61.7136 61.7136 0 0 1 456.2294 372.9819 L 628.8486 432.9067 A 61.7136 61.7136 0 0 1 628.9554 549.4705 L 581.6157 566.0018 Q 568.2635 570.6644 564.6983 584.3506 L 552.0582 632.8744 A 61.7136 61.7136 0 0 1 433.2738 635.2071 Z" fill="url(#ptr-dart)"/>
+      <path d="M 376.9266 449.1719 A 61.7136 61.7136 0 0 1 456.2294 372.9819 L 628.8486 432.9067 A 61.7136 61.7136 0 0 1 628.9554 549.4705 L 581.6157 566.0018 Q 568.2635 570.6644 564.6983 584.3506 L 552.0582 632.8744 A 61.7136 61.7136 0 0 1 433.2738 635.2071 Z" fill="none" stroke="#78E4FF" stroke-opacity="0.22" stroke-width="4"/>
+    </g>
   </g>
 </svg>
