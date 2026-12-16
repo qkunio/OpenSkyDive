@@ -347,7 +347,6 @@ public final class AppRuntimeController {
                 onOpenOnboarding: { [weak self] in
                     self?.settingsWindowController.close()
                     self?.orchestrator.reopenOnboarding()
-                    self?.openOnboardingWindow()
                 },
                 onRunVisualDemo: { [weak self] in
                     self?.settingsWindowController.close()

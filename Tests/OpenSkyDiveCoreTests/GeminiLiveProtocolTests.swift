@@ -359,15 +359,18 @@ struct GeminiLiveProtocolTests {
     func boundedFIFOSendBufferOrderingAndBackpressure() {
         var buffer = BoundedFIFOSendBuffer<String>(maxAudioFrames: 3, maxVideoFrames: 1)
 
-        buffer.enqueue("a1", lane: .audio)
-        buffer.enqueue("a2", lane: .audio)
-        buffer.enqueue("a3", lane: .audio)
-        buffer.enqueue("a4", lane: .audio) // Drops a1 (oldest)
-        buffer.enqueue("v1", lane: .video)
-        buffer.enqueue("v2", lane: .video) // Drops v1 (oldest)
-        buffer.enqueue("ctrl_1", lane: .control)
-        buffer.enqueue("ctrl_2", lane: .control)
+        let d1 = buffer.enqueue("a1", lane: .audio)
+        let d2 = buffer.enqueue("a2", lane: .audio)
+        let d3 = buffer.enqueue("a3", lane: .audio)
+        let d4 = buffer.enqueue("a4", lane: .audio) // Drops a1 (oldest)
+        let d5 = buffer.enqueue("v1", lane: .video)
+        let d6 = buffer.enqueue("v2", lane: .video) // Drops v1 (oldest)
+        let d7 = buffer.enqueue("ctrl_1", lane: .control)
+        let d8 = buffer.enqueue("ctrl_2", lane: .control)
 
+        #expect(d1.isEmpty && d2.isEmpty && d3.isEmpty && d5.isEmpty && d7.isEmpty && d8.isEmpty)
+        #expect(d4.map(\.payload) == ["a1"])
+        #expect(d6.map(\.payload) == ["v1"])
         #expect(buffer.droppedAudioCount == 1)
         #expect(buffer.droppedVideoCount == 1)
 
@@ -377,5 +380,89 @@ struct GeminiLiveProtocolTests {
         }
         // Control frames first (FIFO), followed by surviving audio (a2, a3, a4) and latest video (v2) in exact FIFO order
         #expect(popped == ["ctrl_1", "ctrl_2", "a2", "a3", "a4", "v2"])
+    }
+
+    @Test("GeminiLiveClient drop-oldest backpressure resumes evicted CheckedContinuations cleanly without leaks")
+    func backpressureResumesDroppedContinuationsCleanly() async throws {
+        let client = GeminiLiveClient()
+        await client.configureForTesting(
+            isConnected: true,
+            isSetupComplete: true,
+            maxAudioFrames: 2,
+            maxVideoFrames: 1
+        )
+
+        // Enqueue 3 tracked audio frames (maxAudioFrames = 2 -> a1 MUST be evicted with .frameDropped)
+        let a1Task = Task { try await client.enqueueTrackedMessageForTesting(text: "a1", lane: .audio) }
+        try await Task.sleep(nanoseconds: 15_000_000)
+        let a2Task = Task { try await client.enqueueTrackedMessageForTesting(text: "a2", lane: .audio) }
+        try await Task.sleep(nanoseconds: 15_000_000)
+        let a3Task = Task { try await client.enqueueTrackedMessageForTesting(text: "a3", lane: .audio) }
+
+        // Enqueue 2 tracked video frames (maxVideoFrames = 1 -> v1 MUST be evicted with .frameDropped)
+        let v1Task = Task { try await client.enqueueTrackedMessageForTesting(text: "v1", lane: .video) }
+        try await Task.sleep(nanoseconds: 15_000_000)
+        let v2Task = Task { try await client.enqueueTrackedMessageForTesting(text: "v2", lane: .video) }
+        try await Task.sleep(nanoseconds: 15_000_000)
+
+        // Evicted waiters resume immediately with GeminiLiveClientError.frameDropped (zero leaked continuations!)
+        await #expect(throws: GeminiLiveClientError.frameDropped) {
+            try await a1Task.value
+        }
+        await #expect(throws: GeminiLiveClientError.frameDropped) {
+            try await v1Task.value
+        }
+
+        // Caller cancellation on a queued waiter ALSO resumes promptly with CancellationError
+        let cancelledTask = Task { try await client.enqueueTrackedMessageForTesting(text: "ctrl_cancel", lane: .control) }
+        try await Task.sleep(nanoseconds: 15_000_000)
+        cancelledTask.cancel()
+        await #expect(throws: CancellationError.self) {
+            try await cancelledTask.value
+        }
+
+        // Drain surviving frames in exact FIFO order and confirm their continuations succeed cleanly
+        let drained = await client.drainAllQueuedForTesting()
+        #expect(drained.map(\.1) == ["a2", "a3", "v2"])
+        try await a2Task.value
+        try await a3Task.value
+        try await v2Task.value
+    }
+
+    @Test("GeminiLiveClient waitForSetupComplete resumes promptly on task cancellation without disturbing other waiters")
+    func waitForSetupCompleteCancellationSafety() async throws {
+        let client = GeminiLiveClient()
+        await client.configureForTesting(isConnected: true, isSetupComplete: false)
+
+        let cancelledWaiter = Task {
+            await client.waitForSetupComplete(timeoutSeconds: 30.0)
+        }
+        let survivingWaiter = Task {
+            await client.waitForSetupComplete(timeoutSeconds: 30.0)
+        }
+
+        // Wait until both waiters are registered on the actor
+        for _ in 0..<40 {
+            if await client.pendingSetupWaiterCountForTesting() == 2 { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(await client.pendingSetupWaiterCountForTesting() == 2)
+
+        // Cancel ONLY the first waiter -> must return false promptly (NOT hang 30s!)
+        let clock = ContinuousClock()
+        let cancelStart = clock.now
+        cancelledWaiter.cancel()
+        let cancelledResult = await cancelledWaiter.value
+        let elapsed = cancelStart.duration(to: clock.now)
+
+        #expect(cancelledResult == false)
+        #expect(elapsed < .seconds(2))
+        #expect(await client.pendingSetupWaiterCountForTesting() == 1)
+
+        // Completing setup still wakes the unrelated surviving waiter cleanly with `true`
+        await client.simulateSetupCompleteForTesting()
+        let survivingResult = await survivingWaiter.value
+        #expect(survivingResult == true)
+        #expect(await client.pendingSetupWaiterCountForTesting() == 0)
     }
 }

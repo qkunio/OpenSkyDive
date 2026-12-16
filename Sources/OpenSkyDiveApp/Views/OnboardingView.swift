@@ -2,7 +2,7 @@ import AppKit
 import OpenSkyDiveCore
 import SwiftUI
 
-/// Polished 4-Step First-Launch Native macOS Onboarding View (`540×660pt`, resizable min `500×600pt`).
+/// Polished 4-Step First-Launch Native macOS Onboarding View (`540×720pt`, resizable min `500×620pt`).
 /// Features `32pt` top clearance for transparent titlebar traffic lights, the 6-puff Cloud-Orb hero mark,
 /// inline Gemini API connection test, macOS Screen Recording relaunch helper, draggable Accessibility icon,
 /// optional Microphone + shortcut/safety preview, and a readiness-aware "Start OpenSkyDive" CTA.
@@ -33,8 +33,8 @@ public struct OnboardingView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 14) {
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(spacing: 12) {
                     heroHeader
 
                     VStack(spacing: 9) {
@@ -45,8 +45,8 @@ public struct OnboardingView: View {
                     }
                 }
                 .padding(.horizontal, 24)
-                .padding(.top, 32)
-                .padding(.bottom, 16)
+                .padding(.top, 28)
+                .padding(.bottom, 14)
             }
 
             Rectangle()
@@ -58,7 +58,7 @@ public struct OnboardingView: View {
                 .padding(.vertical, 13)
                 .background(DesignTokens.Colors.bgSurface.opacity(0.72))
         }
-        .frame(minWidth: 500, idealWidth: 540, maxWidth: .infinity, minHeight: 600, idealHeight: 660, maxHeight: .infinity)
+        .frame(minWidth: 500, idealWidth: 540, maxWidth: .infinity, minHeight: 620, idealHeight: 720, maxHeight: .infinity)
         .background(DesignTokens.Colors.bgPage)
         .onAppear {
             orchestrator.refreshPermissions()
@@ -654,7 +654,7 @@ public struct OnboardingView: View {
                 .padding(.leading, 32)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(.vertical, 10)
         .background(
             RoundedRectangle(cornerRadius: 15, style: .continuous)
                 .fill(DesignTokens.Colors.bgSurface)

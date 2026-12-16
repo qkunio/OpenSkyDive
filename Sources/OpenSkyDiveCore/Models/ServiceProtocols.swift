@@ -219,6 +219,7 @@ public protocol HumanControlMonitoring: Sendable {
     func stop() async
     func setAgentActing(_ acting: Bool) async
     func setAwaitingConfirmation(_ awaiting: Bool) async
+    func setShortcutRecordingActive(_ recording: Bool) async
     func updateGlobalToggleShortcut(keyCode: UInt32, carbonModifiers: UInt32) async -> String
     func updateVoiceToggleShortcut(keyCode: UInt32, carbonModifiers: UInt32) async
     func activeGlobalHotkeyLabel() async -> String
@@ -226,6 +227,7 @@ public protocol HumanControlMonitoring: Sendable {
 
 public extension HumanControlMonitoring {
     func setAwaitingConfirmation(_ awaiting: Bool) async {}
+    func setShortcutRecordingActive(_ recording: Bool) async {}
     func updateGlobalToggleShortcut(keyCode: UInt32, carbonModifiers: UInt32) async -> String { "⌃ Space" }
     func updateVoiceToggleShortcut(keyCode: UInt32, carbonModifiers: UInt32) async {}
     func activeGlobalHotkeyLabel() async -> String { "⌃ Space" }

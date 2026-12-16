@@ -2,7 +2,7 @@ import AppKit
 import OpenSkyDiveCore
 import SwiftUI
 
-/// Resizable native macOS First-Launch Onboarding Window (`540×660pt`, min `500×600pt`).
+/// Resizable native macOS First-Launch Onboarding Window (`540×720pt`, min `500×620pt`).
 /// Uses a real `.titled` window under `NSApplication.ActivationPolicy.regular` with transparent titlebar
 /// and `32pt` top safe clearance in `OnboardingView` so traffic lights never crowd content.
 @MainActor
@@ -24,7 +24,7 @@ public final class OnboardingWindowController: NSObject, NSWindowDelegate {
         }
 
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 540, height: 660),
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -33,7 +33,7 @@ public final class OnboardingWindowController: NSObject, NSWindowDelegate {
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.isMovableByWindowBackground = true
-        win.minSize = NSSize(width: 500, height: 600)
+        win.minSize = NSSize(width: 500, height: 620)
         win.maxSize = NSSize(width: 720, height: 860)
         win.isReleasedWhenClosed = false
         win.backgroundColor = NSColor.windowBackgroundColor

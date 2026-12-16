@@ -204,11 +204,15 @@ private final class MockHumanControlMonitor: HumanControlMonitoring, @unchecked 
     private struct State {
         var isAgentActing: Bool = false
         var isAwaitingConfirmation: Bool = false
+        var isShortcutRecordingActive: Bool = false
+        var voiceShortcutsUpdated: [(UInt32, UInt32)] = []
     }
     private let lock = Mutex<State>(State())
 
     var isAgentActing: Bool { lock.withLock { $0.isAgentActing } }
     var isAwaitingConfirmation: Bool { lock.withLock { $0.isAwaitingConfirmation } }
+    var isShortcutRecordingActive: Bool { lock.withLock { $0.isShortcutRecordingActive } }
+    var voiceShortcutsUpdated: [(UInt32, UInt32)] { lock.withLock { $0.voiceShortcutsUpdated } }
 
     func start(onEvent: @escaping @Sendable (HumanControlEvent) -> Void) async throws {}
     func stop() async {}
@@ -217,6 +221,12 @@ private final class MockHumanControlMonitor: HumanControlMonitoring, @unchecked 
     }
     func setAwaitingConfirmation(_ awaiting: Bool) async {
         lock.withLock { $0.isAwaitingConfirmation = awaiting }
+    }
+    func setShortcutRecordingActive(_ recording: Bool) async {
+        lock.withLock { $0.isShortcutRecordingActive = recording }
+    }
+    func updateVoiceToggleShortcut(keyCode: UInt32, carbonModifiers: UInt32) async {
+        lock.withLock { $0.voiceShortcutsUpdated.append((keyCode, carbonModifiers)) }
     }
 }
 
@@ -852,6 +862,59 @@ struct OrchestratorAndSkydiveTests {
         try? await Task.sleep(nanoseconds: 30_000_000)
         #expect(orch.isModelSpeaking == false)
         #expect(orch.lifecycleState == .listening)
+
+        // Disconnecting session MUST clear stale `isOutputOnlyAudio` so subsequent Visual Demo shows Stop cleanly!
+        await orch.disconnectSession()
+        #expect(orch.lifecycleState == .idle)
+        #expect(orch.isOutputOnlyAudio == false)
+    }
+
+    @Test("Custom Voice Toggle shortcut persists across launches and shortcut recording toggles HumanControlService bypass")
+    func voiceShortcutPersistenceAndRecordingBypass() async throws {
+        let (orch, _, _, humanControl, _, _, defaults) = makeHarness()
+
+        // Default voice shortcut matches HumanControlService default (`⌃⇧ D`)
+        #expect(orch.activeVoiceHotkeyLabel == "⌃⇧ D")
+        #expect(orch.isShortcutRecordingActive == false)
+
+        // Entering shortcut recording pauses HumanControlService interception (`⌘D` bypass)
+        await orch.setShortcutRecordingActive(true)
+        #expect(orch.isShortcutRecordingActive == true)
+        #expect(humanControl.isShortcutRecordingActive == true)
+
+        // Save custom Voice Toggle shortcut (`⌥ V` -> kVK_ANSI_V = 9, optionKey = 2048)
+        await orch.updateVoiceToggleShortcut(keyCode: 9, carbonModifiers: 2048)
+        await orch.setShortcutRecordingActive(false)
+        #expect(orch.isShortcutRecordingActive == false)
+        #expect(humanControl.isShortcutRecordingActive == false)
+        #expect(orch.activeVoiceHotkeyLabel == "⌥ V")
+
+        // A freshly launched orchestrator reading the same UserDefaults hydrates & registers the custom shortcut on startup!
+        let restoredHumanControl = MockHumanControlMonitor()
+        let restored = OpenSkyDiveOrchestrator(
+            services: ServiceBundle(
+                screenCapture: MockScreenCaptureService(),
+                audioDuplex: MockAudioDuplexService(),
+                computerUse: MockComputerUseExecutor(),
+                humanControl: restoredHumanControl,
+                permissions: MockPermissionChecker(),
+                cameraCapture: MockCameraCaptureService()
+            ),
+            keyStore: APIKeyStore(useKeychain: false, environment: [:]),
+            userDefaults: defaults
+        )
+        #expect(restored.activeVoiceHotkeyLabel == "⌥ V")
+        restored.startMonitoringControls()
+        for _ in 0..<40 {
+            if !restoredHumanControl.voiceShortcutsUpdated.isEmpty { break }
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        #expect(restoredHumanControl.voiceShortcutsUpdated.last?.0 == 9)
+        #expect(restoredHumanControl.voiceShortcutsUpdated.last?.1 == 2048)
+
+        // Reset restores default `⌃⇧ D`
+        await restored.resetVoiceToggleShortcut()
+        #expect(restored.activeVoiceHotkeyLabel == "⌃⇧ D")
     }
 
     // MARK: - Double-Confirmation Deduplication & Per-callID Cancellation Safety

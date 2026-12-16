@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 import Observation
@@ -79,6 +80,9 @@ public final class OpenSkyDiveOrchestrator {
         static let preferredAudioInputUID = "osd.preferredAudioInputUID"
         static let toggleShortcutKeyCode = "osd.toggleShortcutKeyCode"
         static let toggleShortcutModifiers = "osd.toggleShortcutModifiers"
+        static let voiceShortcutKeyCode = "osd.voiceShortcutKeyCode"
+        static let voiceShortcutModifiers = "osd.voiceShortcutModifiers"
+        static let voiceShortcutLabel = "osd.voiceShortcutLabel"
     }
 
     private struct MediaGateState: Sendable {
@@ -133,6 +137,8 @@ public final class OpenSkyDiveOrchestrator {
     public private(set) var isOutputOnlyAudio: Bool = false
     public private(set) var activeDisplayID: CGDirectDisplayID = ScreenCaptureService.resolveCurrentCursorDisplayID()
     public private(set) var activeGlobalHotkeyLabel: String = "⌃ Space"
+    public private(set) var activeVoiceHotkeyLabel: String = "⌃⇧ D"
+    public private(set) var isShortcutRecordingActive: Bool = false
     public private(set) var sessionStartedAt: Date?
 
     public private(set) var inputAudioLevel: Float = 0
@@ -323,6 +329,17 @@ public final class OpenSkyDiveOrchestrator {
         if let savedUID = userDefaults.string(forKey: PrefKey.preferredAudioInputUID), !savedUID.isEmpty {
             self.preferredAudioInputUID = savedUID
         }
+        if userDefaults.object(forKey: PrefKey.voiceShortcutKeyCode) != nil,
+           userDefaults.object(forKey: PrefKey.voiceShortcutModifiers) != nil {
+            let kc = userDefaults.integer(forKey: PrefKey.voiceShortcutKeyCode)
+            let mods = userDefaults.integer(forKey: PrefKey.voiceShortcutModifiers)
+            if kc >= 0 && mods >= 0 {
+                self.activeVoiceHotkeyLabel = HumanControlService.formatCarbonShortcut(
+                    keyCode: UInt32(kc),
+                    carbonModifiers: UInt32(mods)
+                )
+            }
+        }
 
         self.hudMode = self.startInCompactVoiceMode ? .compactOrb : .expandedBar
     }
@@ -349,14 +366,33 @@ public final class OpenSkyDiveOrchestrator {
                 }
                 if self.userDefaults.object(forKey: PrefKey.toggleShortcutKeyCode) != nil,
                    self.userDefaults.object(forKey: PrefKey.toggleShortcutModifiers) != nil {
-                    let kc = UInt32(self.userDefaults.integer(forKey: PrefKey.toggleShortcutKeyCode))
-                    let mods = UInt32(self.userDefaults.integer(forKey: PrefKey.toggleShortcutModifiers))
-                    self.activeGlobalHotkeyLabel = await self.services.humanControl.updateGlobalToggleShortcut(
-                        keyCode: kc,
-                        carbonModifiers: mods
-                    )
+                    let kc = self.userDefaults.integer(forKey: PrefKey.toggleShortcutKeyCode)
+                    let mods = self.userDefaults.integer(forKey: PrefKey.toggleShortcutModifiers)
+                    if kc >= 0 && mods >= 0 {
+                        self.activeGlobalHotkeyLabel = await self.services.humanControl.updateGlobalToggleShortcut(
+                            keyCode: UInt32(kc),
+                            carbonModifiers: UInt32(mods)
+                        )
+                    } else {
+                        self.activeGlobalHotkeyLabel = await self.services.humanControl.activeGlobalHotkeyLabel()
+                    }
                 } else {
                     self.activeGlobalHotkeyLabel = await self.services.humanControl.activeGlobalHotkeyLabel()
+                }
+                if self.userDefaults.object(forKey: PrefKey.voiceShortcutKeyCode) != nil,
+                   self.userDefaults.object(forKey: PrefKey.voiceShortcutModifiers) != nil {
+                    let kc = self.userDefaults.integer(forKey: PrefKey.voiceShortcutKeyCode)
+                    let mods = self.userDefaults.integer(forKey: PrefKey.voiceShortcutModifiers)
+                    if kc >= 0 && mods >= 0 {
+                        await self.services.humanControl.updateVoiceToggleShortcut(
+                            keyCode: UInt32(kc),
+                            carbonModifiers: UInt32(mods)
+                        )
+                        self.activeVoiceHotkeyLabel = HumanControlService.formatCarbonShortcut(
+                            keyCode: UInt32(kc),
+                            carbonModifiers: UInt32(mods)
+                        )
+                    }
                 }
             } catch {
                 self.surfaceNonFatalNotice(error.localizedDescription, action: .openAccessibilitySettings)
@@ -650,10 +686,39 @@ public final class OpenSkyDiveOrchestrator {
     }
 
     public func updateVoiceToggleShortcut(keyCode: UInt32, carbonModifiers: UInt32) async {
+        userDefaults.set(Int(keyCode), forKey: PrefKey.voiceShortcutKeyCode)
+        userDefaults.set(Int(carbonModifiers), forKey: PrefKey.voiceShortcutModifiers)
+        let formatted = HumanControlService.formatCarbonShortcut(
+            keyCode: keyCode,
+            carbonModifiers: carbonModifiers
+        )
+        userDefaults.set(formatted, forKey: PrefKey.voiceShortcutLabel)
+        activeVoiceHotkeyLabel = formatted
         await services.humanControl.updateVoiceToggleShortcut(
             keyCode: keyCode,
             carbonModifiers: carbonModifiers
         )
+    }
+
+    public func resetVoiceToggleShortcut() async {
+        let defaultKeyCode = UInt32(kVK_ANSI_D)
+        let defaultModifiers = UInt32(controlKey | shiftKey)
+        userDefaults.removeObject(forKey: PrefKey.voiceShortcutKeyCode)
+        userDefaults.removeObject(forKey: PrefKey.voiceShortcutModifiers)
+        userDefaults.removeObject(forKey: PrefKey.voiceShortcutLabel)
+        activeVoiceHotkeyLabel = HumanControlService.formatCarbonShortcut(
+            keyCode: defaultKeyCode,
+            carbonModifiers: defaultModifiers
+        )
+        await services.humanControl.updateVoiceToggleShortcut(
+            keyCode: defaultKeyCode,
+            carbonModifiers: defaultModifiers
+        )
+    }
+
+    public func setShortcutRecordingActive(_ active: Bool) async {
+        isShortcutRecordingActive = active
+        await services.humanControl.setShortcutRecordingActive(active)
     }
 
     public func setReasoningTier(_ tier: ReasoningTier) async {
@@ -914,6 +979,7 @@ public final class OpenSkyDiveOrchestrator {
 
         isScreenStreaming = false
         isModelSpeaking = false
+        isOutputOnlyAudio = false
         sessionStartedAt = nil
         inputAudioLevel = 0
         outputAudioLevel = 0
@@ -1468,8 +1534,10 @@ public final class OpenSkyDiveOrchestrator {
             await services.screenCapture.stopStreaming()
             await services.audioDuplex.stop()
             await closeCameraPreview()
+            let wasMutedOrOutputOnly = isMicMuted || isOutputOnlyAudio
             isScreenStreaming = false
             isModelSpeaking = false
+            isOutputOnlyAudio = false
             inputAudioLevel = 0
             outputAudioLevel = 0
             overlayState.ghostCursorVisible = false
@@ -1480,7 +1548,7 @@ public final class OpenSkyDiveOrchestrator {
             }
 
             // WS 1008 inactivity timeout when muted/idle -> return gracefully to `.idle` (NOT `.error`)!
-            if code == 1008 && (isMicMuted || isOutputOnlyAudio) {
+            if code == 1008 && wasMutedOrOutputOnly {
                 sessionStartedAt = nil
                 lifecycleState = .idle
                 dynamicTaskLabel = L10n.t("待命", "Ready")
@@ -1618,10 +1686,15 @@ public final class OpenSkyDiveOrchestrator {
             isScreenStreaming = true
         } catch {
             isScreenStreaming = false
-            let msg = L10n.t(
-                "请先开启屏幕录制权限：\(error.localizedDescription)",
-                "Screen capture unavailable: \(error.localizedDescription)"
-            )
+            let msg: String
+            if error is ScreenCaptureError {
+                msg = error.localizedDescription
+            } else {
+                msg = L10n.t(
+                    "屏幕录制不可用：\(error.localizedDescription)",
+                    "Screen capture unavailable: \(error.localizedDescription)"
+                )
+            }
             lastErrorMessage = msg
             surfaceNonFatalNotice(msg, action: .openScreenRecordingSettings)
         }

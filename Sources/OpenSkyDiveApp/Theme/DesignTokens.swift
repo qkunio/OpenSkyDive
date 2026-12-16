@@ -61,8 +61,8 @@ public enum DesignTokens {
         public static let hudSkyPlaceholder = adaptive(light: 0x102B4E, dark: 0xDCE7FF, lightAlpha: 0.72, darkAlpha: 0.76)
 
         // MARK: Compact Liquid Glass Status Pill (`Listening` / `Working` / `<Task>`)
-        public static let compactPillTint = adaptive(light: 0xFFFFFF, dark: 0x1C1E24, lightAlpha: 0.54, darkAlpha: 0.72)
-        public static let compactPillRim = adaptive(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.76, darkAlpha: 0.16)
+        public static let compactPillTint = adaptive(light: 0xFFFFFF, dark: 0x1C1E24, lightAlpha: 0.84, darkAlpha: 0.76)
+        public static let compactPillRim = adaptive(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.88, darkAlpha: 0.16)
         public static let compactPillText = adaptive(light: 0x1A1B1E, dark: 0xF5F8FC)
         public static let compactStopCircleFill = adaptive(light: 0x1A1B1E, dark: 0xFFFFFF)
         public static let compactStopSquareFill = adaptive(light: 0xFFFFFF, dark: 0x1A1B1E)
@@ -72,8 +72,8 @@ public enum DesignTokens {
         public static let pillBorder = adaptive(light: 0x0B1626, dark: 0xFFFFFF, lightAlpha: 0.12, darkAlpha: 0.16)
 
         // MARK: Frosted Glass Floating Cards (`glass annotations`)
-        public static let glassCardTint = adaptive(light: 0xFFFFFF, dark: 0x1A1C22, lightAlpha: 0.76, darkAlpha: 0.78)
-        public static let glassCardRim = adaptive(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.68, darkAlpha: 0.18)
+        public static let glassCardTint = adaptive(light: 0xFFFFFF, dark: 0x1A1C22, lightAlpha: 0.88, darkAlpha: 0.82)
+        public static let glassCardRim = adaptive(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.86, darkAlpha: 0.18)
 
         // MARK: Contextual Safety Popover (Exact Skydive Dark Charcoal `#1A1B1E`)
         public static let safetyPopoverBg = Color(red: 26.0 / 255.0, green: 27.0 / 255.0, blue: 30.0 / 255.0)
@@ -146,30 +146,68 @@ public enum DesignTokens {
 // MARK: - Native macOS 26 Liquid Glass Surface (with Crisp macOS 15 Frosted Fallback)
 
 /// Applies native macOS 26 `.glassEffect(.regular.tint(...), in: shape)` when running on macOS 26+,
-/// falling back cleanly on macOS 15 to a translucent `.ultraThinMaterial` + subtle tint + specular rim.
+/// while backing Light-Mode pills/drawers/notices (`preferLuminousFrostedInLightMode == true`) with a luminous
+/// frosted white surface (`.ultraThinMaterial` + white luminance veil + crisp light rim) so primary & secondary
+/// text always stay high-contrast over dark macOS backdrops without the muddy `#7E7E7E` tint or dark 1px halo.
 public struct SkydiveGlassSurface<S: InsettableShape>: ViewModifier {
     public let shape: S
     public let tint: Color
     public let rimColor: Color
     public let interactive: Bool
     public let fallbackGradient: LinearGradient?
+    public let preferLuminousFrostedInLightMode: Bool
+
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(
         in shape: S,
         tint: Color,
         rimColor: Color = DesignTokens.Colors.specularRim,
         interactive: Bool = false,
-        fallbackGradient: LinearGradient? = nil
+        fallbackGradient: LinearGradient? = nil,
+        preferLuminousFrostedInLightMode: Bool = true
     ) {
         self.shape = shape
         self.tint = tint
         self.rimColor = rimColor
         self.interactive = interactive
         self.fallbackGradient = fallbackGradient
+        self.preferLuminousFrostedInLightMode = preferLuminousFrostedInLightMode
     }
 
     public func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
+        if preferLuminousFrostedInLightMode && colorScheme == .light {
+            content
+                .background(
+                    ZStack {
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(Color.white.opacity(0.76))
+                        if let fallbackGradient {
+                            shape.fill(fallbackGradient)
+                        } else {
+                            shape.fill(tint.opacity(0.45))
+                        }
+                        shape.fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.30), Color.white.opacity(0.02)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                    }
+                    .clipShape(shape)
+                )
+                .overlay(
+                    ZStack {
+                        shape
+                            .inset(by: 0.5)
+                            .strokeBorder(rimColor.opacity(0.88), lineWidth: 1.0)
+                        shape
+                            .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                    }
+                    .allowsHitTesting(false)
+                )
+        } else if #available(macOS 26.0, *) {
             content
                 .glassEffect(
                     interactive ? .regular.tint(tint).interactive() : .regular.tint(tint),
@@ -191,6 +229,7 @@ public struct SkydiveGlassSurface<S: InsettableShape>: ViewModifier {
                             shape.fill(tint)
                         }
                     }
+                    .clipShape(shape)
                 )
                 .overlay(
                     shape
@@ -203,12 +242,16 @@ public struct SkydiveGlassSurface<S: InsettableShape>: ViewModifier {
 }
 
 /// Applies Skydive's frosted glass surface to default white/dark floating cards (`glass annotations`),
-/// while preserving vivid translucent fills when the user explicitly requests custom colors (`green`, `red`, etc.).
+/// backing Light-Mode cards with a luminous frosted white material surface so dark primary & secondary text
+/// remain effortlessly readable over dark apps while preserving native `.glassEffect` elegance in Dark Mode
+/// and vivid translucent fills for custom voice colors (`green`, `red`, etc.).
 public struct SkydiveGlassCardSurface: ViewModifier {
     public let cornerRadius: CGFloat
     public let fillColor: Color
     public let borderColor: Color
     public let isCustomColor: Bool
+
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(
         cornerRadius: CGFloat = DesignTokens.Geometry.cardCornerRadius,
@@ -231,20 +274,48 @@ public struct SkydiveGlassCardSurface: ViewModifier {
                         shape.fill(.ultraThinMaterial)
                         shape.fill(fillColor.opacity(0.92))
                     }
+                    .clipShape(shape)
                 )
                 .overlay(
                     shape
                         .strokeBorder(borderColor, lineWidth: 1.0)
                         .allowsHitTesting(false)
                 )
+        } else if colorScheme == .light {
+            content
+                .background(
+                    ZStack {
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(fillColor.opacity(0.92))
+                        shape.fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.18), Color.white.opacity(0.0)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                    }
+                    .clipShape(shape)
+                )
+                .overlay(
+                    ZStack {
+                        shape
+                            .inset(by: 0.5)
+                            .strokeBorder(borderColor.opacity(0.90), lineWidth: 1.0)
+                        shape
+                            .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                    }
+                    .allowsHitTesting(false)
+                )
         } else {
             content
                 .modifier(
                     SkydiveGlassSurface(
                         in: shape,
-                        tint: fillColor.opacity(0.74),
+                        tint: fillColor.opacity(0.84),
                         rimColor: borderColor,
-                        interactive: false
+                        interactive: false,
+                        preferLuminousFrostedInLightMode: false
                     )
                 )
         }
@@ -252,13 +323,14 @@ public struct SkydiveGlassCardSurface: ViewModifier {
 }
 
 public extension View {
-    /// Applies native macOS 26 Liquid Glass with a crisp translucent macOS 15 fallback.
+    /// Applies native macOS 26 Liquid Glass with luminous Light-Mode frosted contrast protection and macOS 15 fallback.
     func skydiveGlassSurface<S: InsettableShape>(
         in shape: S,
         tint: Color,
         rimColor: Color = DesignTokens.Colors.specularRim,
         interactive: Bool = false,
-        fallbackGradient: LinearGradient? = nil
+        fallbackGradient: LinearGradient? = nil,
+        preferLuminousFrostedInLightMode: Bool = true
     ) -> some View {
         modifier(
             SkydiveGlassSurface(
@@ -266,7 +338,8 @@ public extension View {
                 tint: tint,
                 rimColor: rimColor,
                 interactive: interactive,
-                fallbackGradient: fallbackGradient
+                fallbackGradient: fallbackGradient,
+                preferLuminousFrostedInLightMode: preferLuminousFrostedInLightMode
             )
         )
     }
@@ -295,7 +368,8 @@ public extension View {
                 tint: DesignTokens.Colors.idleBarTint,
                 rimColor: DesignTokens.Colors.idleBarRimTop,
                 interactive: true,
-                fallbackGradient: fallback
+                fallbackGradient: fallback,
+                preferLuminousFrostedInLightMode: false
             )
         )
         .overlay(
@@ -346,7 +420,8 @@ public extension View {
                 tint: DesignTokens.Colors.voiceBarTint,
                 rimColor: DesignTokens.Colors.voiceBarRimTop,
                 interactive: true,
-                fallbackGradient: fallback
+                fallbackGradient: fallback,
+                preferLuminousFrostedInLightMode: false
             )
         )
         .overlay(

@@ -211,47 +211,91 @@ let bgColors = [
 let bgGrad = CGGradient(colorsSpace: cs, colors: bgColors, locations: [0.0, 1.0])!
 ctx.drawLinearGradient(bgGrad, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 100), options: [])
 
-// 7-lobe scalloped glowing sky-blue Cloud-Orb
-let cloudPath = CGMutablePath()
-let center = CGPoint(x: 512, y: 512)
-let baseR: CGFloat = 248
-let lobeAmp: CGFloat = 34
-let steps = 280
-for i in 0...steps {
-    let theta = (CGFloat(i) / CGFloat(steps)) * .pi * 2.0
-    let r = baseR + lobeAmp * cos(7.0 * theta)
-    let pt = CGPoint(x: center.x + r * cos(theta), y: center.y + r * sin(theta))
-    if i == 0 { cloudPath.move(to: pt) } else { cloudPath.addLine(to: pt) }
+// Exact 6-puff organic asymmetric Skydive Cloud-Orb + 11-o'clock rounded macOS pointer dart (matching AppIcon.svg)
+func svgPt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+    let sx = 512.0 + (x - 511.5) * 0.81
+    let sy = 512.0 + (y - 512.5) * 0.81
+    return CGPoint(x: sx, y: 1024.0 - sy)
 }
+
+let cloudPath = CGMutablePath()
+cloudPath.move(to: svgPt(603.735, 168.269))
+cloudPath.addCurve(to: svgPt(802.444, 221.551), control1: svgPt(672.363, 149.957), control2: svgPt(748.612, 167.718))
+cloudPath.addCurve(to: svgPt(855.726, 420.262), control1: svgPt(856.279, 275.387), control2: svgPt(874.038, 351.640))
+cloudPath.addCurve(to: svgPt(908.939, 618.997), control1: svgPt(905.904, 470.543), control2: svgPt(928.643, 545.455))
+cloudPath.addCurve(to: svgPt(763.494, 764.497), control1: svgPt(889.237, 692.535), control2: svgPt(832.083, 746.043))
+cloudPath.addCurve(to: svgPt(617.996, 909.940), control1: svgPt(745.042, 833.084), control2: svgPt(691.538, 890.238))
+cloudPath.addCurve(to: svgPt(419.266, 856.729), control1: svgPt(544.460, 929.644), control2: svgPt(469.542, 906.897))
+cloudPath.addCurve(to: svgPt(220.555, 803.449), control1: svgPt(350.638, 875.041), control2: svgPt(274.389, 857.280))
+cloudPath.addCurve(to: svgPt(167.272, 604.736), control1: svgPt(166.722, 749.613), control2: svgPt(148.959, 673.358))
+cloudPath.addCurve(to: svgPt(114.060, 406.007), control1: svgPt(117.097, 554.459), control2: svgPt(94.357, 479.549))
+cloudPath.addCurve(to: svgPt(259.506, 260.507), control1: svgPt(133.763, 332.469), control2: svgPt(190.920, 278.961))
+cloudPath.addCurve(to: svgPt(405.005, 115.062), control1: svgPt(277.959, 191.922), control2: svgPt(331.461, 134.765))
+cloudPath.addCurve(to: svgPt(603.735, 168.269), control1: svgPt(478.547, 95.355), control2: svgPt(553.457, 118.099))
 cloudPath.closeSubpath()
+
 ctx.saveGState()
 ctx.addPath(cloudPath)
 ctx.clip()
 let orbColors = [
-    CGColor(red: 0.49, green: 0.91, blue: 1.00, alpha: 1.0),
-    CGColor(red: 0.18, green: 0.64, blue: 1.00, alpha: 1.0),
-    CGColor(red: 0.16, green: 0.36, blue: 1.00, alpha: 1.0)
+    CGColor(red: 0.55, green: 0.94, blue: 1.00, alpha: 1.0),
+    CGColor(red: 0.35, green: 0.85, blue: 1.00, alpha: 1.0),
+    CGColor(red: 0.22, green: 0.61, blue: 1.00, alpha: 1.0),
+    CGColor(red: 0.25, green: 0.36, blue: 1.00, alpha: 1.0)
 ] as CFArray
-let orbGrad = CGGradient(colorsSpace: cs, colors: orbColors, locations: [0.0, 0.55, 1.0])!
-ctx.drawRadialGradient(orbGrad, startCenter: CGPoint(x: 470, y: 560), startRadius: 20, endCenter: center, endRadius: 300, options: [.drawsAfterEndLocation])
+let orbGrad = CGGradient(colorsSpace: cs, colors: orbColors, locations: [0.0, 0.32, 0.68, 1.0])!
+ctx.drawRadialGradient(
+    orbGrad,
+    startCenter: svgPt(560, 400),
+    startRadius: 0,
+    endCenter: svgPt(512, 512),
+    endRadius: 372,
+    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+)
+// Signature luminous pearlescent inner rim
+ctx.addPath(cloudPath)
+ctx.setStrokeColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.55))
+ctx.setLineWidth(54)
+ctx.strokePath()
+ctx.addPath(cloudPath)
+ctx.setStrokeColor(CGColor(red: 0.96, green: 0.98, blue: 1.0, alpha: 0.85))
+ctx.setLineWidth(18)
+ctx.strokePath()
 ctx.restoreGState()
 
-// Crisp white outer rim on cloud
+// Crisp cool-silver refractive outer contour hairline
 ctx.addPath(cloudPath)
-ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.85))
-ctx.setLineWidth(14)
+ctx.setStrokeColor(CGColor(red: 0.57, green: 0.69, blue: 0.84, alpha: 0.82))
+ctx.setLineWidth(6)
 ctx.strokePath()
 
-// Centered dark-navy rounded pointer triangle
+// Up-left (~11 o'clock) tail-less rounded macOS pointer dart
 let pointer = CGMutablePath()
-pointer.move(to: CGPoint(x: 455, y: 590))
-pointer.addLine(to: CGPoint(x: 610, y: 512))
-pointer.addLine(to: CGPoint(x: 455, y: 434))
-pointer.addLine(to: CGPoint(x: 486, y: 512))
+pointer.move(to: svgPt(376.926, 449.171))
+pointer.addCurve(to: svgPt(393.233, 386.781), control1: svgPt(370.200, 426.962), control2: svgPt(376.500, 402.858))
+pointer.addCurve(to: svgPt(456.225, 372.980), control1: svgPt(409.965, 370.704), control2: svgPt(434.302, 365.372))
+pointer.addLine(to: svgPt(628.845, 432.905))
+pointer.addCurve(to: svgPt(670.324, 491.148), control1: svgPt(653.655, 441.516), control2: svgPt(670.298, 464.885))
+pointer.addCurve(to: svgPt(628.956, 549.470), control1: svgPt(670.349, 517.410), control2: svgPt(653.750, 540.812))
+pointer.addLine(to: svgPt(581.616, 566.002))
+pointer.addCurve(to: svgPt(564.698, 584.351), control1: svgPt(572.714, 569.110), control2: svgPt(567.075, 575.226))
+pointer.addLine(to: svgPt(552.059, 632.874))
+pointer.addCurve(to: svgPt(493.550, 679.020), control1: svgPt(545.091, 659.623), control2: svgPt(521.186, 678.477))
+pointer.addCurve(to: svgPt(433.274, 635.207), control1: svgPt(465.913, 679.562), control2: svgPt(441.286, 661.662))
 pointer.closeSubpath()
+
+ctx.saveGState()
+ctx.setShadow(offset: CGSize(width: 0, height: -8), blur: 16, color: CGColor(red: 0.02, green: 0.04, blue: 0.32, alpha: 0.24))
 ctx.addPath(pointer)
-ctx.setFillColor(CGColor(red: 0.06, green: 0.11, blue: 0.24, alpha: 1.0))
-ctx.fillPath()
+ctx.clip()
+let ptrColors = [
+    CGColor(red: 0.051, green: 0.298, blue: 0.451, alpha: 1.0),
+    CGColor(red: 0.031, green: 0.141, blue: 0.369, alpha: 1.0),
+    CGColor(red: 0.024, green: 0.039, blue: 0.322, alpha: 1.0)
+] as CFArray
+let ptrGrad = CGGradient(colorsSpace: cs, colors: ptrColors, locations: [0.0, 0.56, 1.0])!
+ctx.drawLinearGradient(ptrGrad, start: svgPt(385, 372), end: svgPt(558, 668), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+ctx.restoreGState()
 ctx.restoreGState()
 NSGraphicsContext.restoreGraphicsState()
 let png = rep.representation(using: .png, properties: [:])!

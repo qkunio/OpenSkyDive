@@ -11,10 +11,6 @@ public struct SettingsView: View {
     public let onOpenOnboarding: () -> Void
     public let onRunVisualDemo: () -> Void
 
-    @AppStorage("osd.voiceShortcutLabel") private var customVoiceShortcutLabel: String = ""
-    @AppStorage("osd.voiceShortcutKeyCode") private var customVoiceShortcutKeyCode: Int = -1
-    @AppStorage("osd.voiceShortcutModifiers") private var customVoiceShortcutModifiers: Int = -1
-
     @State private var recorder = ShortcutRecorderCoordinator()
     @State private var shortcutHintMessage: String?
     @State private var shortcutHintTarget: ShortcutRecorderTarget?
@@ -67,16 +63,10 @@ public struct SettingsView: View {
             orchestrator.refreshPermissions()
             Task {
                 await orchestrator.refreshAudioInputDevices()
-                if customVoiceShortcutKeyCode >= 0 && customVoiceShortcutModifiers >= 0 {
-                    await orchestrator.updateVoiceToggleShortcut(
-                        keyCode: UInt32(customVoiceShortcutKeyCode),
-                        carbonModifiers: UInt32(customVoiceShortcutModifiers)
-                    )
-                }
             }
         }
         .onDisappear {
-            recorder.stop()
+            stopShortcutRecording()
         }
         .sheet(isPresented: $showInstructionsSheet) {
             CustomInstructionsEditorSheet(
@@ -235,7 +225,7 @@ public struct SettingsView: View {
 
                         if orchestrator.activeGlobalHotkeyLabel != "⌃ Space" {
                             resetIconButton(help: L10n.t("恢复默认快捷键（⌃ Space）", "Reset to default (⌃ Space)")) {
-                                recorder.stop()
+                                stopShortcutRecording()
                                 shortcutHintMessage = nil
                                 shortcutHintTarget = nil
                                 Task {
@@ -269,25 +259,19 @@ public struct SettingsView: View {
                 ) {
                     HStack(spacing: 6) {
                         ShortcutRecorderPill(
-                            label: displayedVoiceShortcutLabel,
+                            label: orchestrator.activeVoiceHotkeyLabel,
                             isRecording: recorder.activeTarget == .voiceToggle
                         ) {
                             toggleShortcutRecording(for: .voiceToggle)
                         }
 
-                        if !customVoiceShortcutLabel.isEmpty {
-                            resetIconButton(help: L10n.t("恢复默认语音快捷键", "Reset voice shortcut to default")) {
-                                recorder.stop()
+                        if orchestrator.activeVoiceHotkeyLabel != "⌃⇧ D" {
+                            resetIconButton(help: L10n.t("恢复默认语音快捷键（⌃⇧ D）", "Reset voice shortcut to default (⌃⇧ D)")) {
+                                stopShortcutRecording()
                                 shortcutHintMessage = nil
                                 shortcutHintTarget = nil
-                                customVoiceShortcutLabel = ""
-                                customVoiceShortcutKeyCode = -1
-                                customVoiceShortcutModifiers = -1
                                 Task {
-                                    await orchestrator.updateVoiceToggleShortcut(
-                                        keyCode: UInt32(kVK_ANSI_D),
-                                        carbonModifiers: UInt32(controlKey | shiftKey)
-                                    )
+                                    await orchestrator.resetVoiceToggleShortcut()
                                 }
                             }
                         }
@@ -350,8 +334,8 @@ public struct SettingsView: View {
             settingsRow(
                 title: L10n.t("模型速度", "Model speed"),
                 subtitle: L10n.t(
-                    "将在下次停止 OpenSkyDive 后生效。\(orchestrator.modelSpeed.subtitle)",
-                    "Applies next time you stop OpenSkyDive. \(orchestrator.modelSpeed.subtitle)"
+                    "切换后立即生效（若会话进行中将自动重连）。\(orchestrator.modelSpeed.subtitle)",
+                    "Applies immediately (reconnects active session). \(orchestrator.modelSpeed.subtitle)"
                 )
             ) {
                 compactPillMenu(selectionLabel: orchestrator.modelSpeed.displayName) {
@@ -435,10 +419,6 @@ public struct SettingsView: View {
             "在任意应用中随时呼出或隐藏悬浮栏（若与中文输入法冲突可改键）。",
             "Show or hide OpenSkyDive from any app (click to rebind if CJK IME claims ⌃ Space)."
         )
-    }
-
-    private var displayedVoiceShortcutLabel: String {
-        customVoiceShortcutLabel.isEmpty ? "⌘ D" : customVoiceShortcutLabel
     }
 
     private var customInstructionsPreview: String {
@@ -1132,7 +1112,8 @@ public struct SettingsView: View {
         selectionLabel: String,
         @ViewBuilder content: () -> MenuContent
     ) -> some View {
-        Menu {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return Menu {
             content()
         } label: {
             HStack(spacing: 6) {
@@ -1146,16 +1127,17 @@ public struct SettingsView: View {
             }
             .padding(.horizontal, 11)
             .frame(height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(DesignTokens.Colors.bgSubtle)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
-            )
+            .contentShape(shape)
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .background(shape.fill(DesignTokens.Colors.bgSubtle))
+        .overlay(
+            shape
+                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
+                .allowsHitTesting(false)
+        )
         .fixedSize(horizontal: true, vertical: false)
     }
 
@@ -1264,9 +1246,19 @@ public struct SettingsView: View {
 
     // MARK: - Actions & Diagnostics
 
+    private func stopShortcutRecording() {
+        let wasRecording = recorder.activeTarget != nil || orchestrator.isShortcutRecordingActive
+        recorder.stop()
+        if wasRecording {
+            Task {
+                await orchestrator.setShortcutRecordingActive(false)
+            }
+        }
+    }
+
     private func toggleShortcutRecording(for target: ShortcutRecorderTarget) {
         if recorder.activeTarget == target {
-            recorder.stop()
+            stopShortcutRecording()
             shortcutHintMessage = nil
             shortcutHintTarget = nil
             return
@@ -1278,33 +1270,29 @@ public struct SettingsView: View {
             "Press a shortcut with ⌃, ⌥, or ⌘ (Esc to cancel)."
         )
 
+        Task {
+            await orchestrator.setShortcutRecordingActive(true)
+        }
+
         recorder.start(
             target: target,
             onCapture: { keyCode, carbonModifiers in
                 shortcutHintMessage = nil
                 shortcutHintTarget = nil
-                switch target {
-                case .globalToggle:
-                    Task {
+                Task {
+                    switch target {
+                    case .globalToggle:
                         await orchestrator.updateGlobalToggleShortcut(
                             keyCode: keyCode,
                             carbonModifiers: carbonModifiers
                         )
-                    }
-                case .voiceToggle:
-                    let formatted = HumanControlService.formatCarbonShortcut(
-                        keyCode: keyCode,
-                        carbonModifiers: carbonModifiers
-                    )
-                    customVoiceShortcutLabel = formatted
-                    customVoiceShortcutKeyCode = Int(keyCode)
-                    customVoiceShortcutModifiers = Int(carbonModifiers)
-                    Task {
+                    case .voiceToggle:
                         await orchestrator.updateVoiceToggleShortcut(
                             keyCode: keyCode,
                             carbonModifiers: carbonModifiers
                         )
                     }
+                    await orchestrator.setShortcutRecordingActive(false)
                 }
             },
             onRejected: { reason in
@@ -1314,6 +1302,9 @@ public struct SettingsView: View {
             onCancelled: {
                 shortcutHintMessage = nil
                 shortcutHintTarget = nil
+                Task {
+                    await orchestrator.setShortcutRecordingActive(false)
+                }
             }
         )
     }

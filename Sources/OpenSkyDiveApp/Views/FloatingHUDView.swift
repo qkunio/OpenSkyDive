@@ -72,7 +72,9 @@ public struct FloatingHUDView: View {
     }
 
     private var isMutedWhileConnected: Bool {
-        orchestrator.lifecycleState.isSessionActive && (orchestrator.isMicMuted || orchestrator.isOutputOnlyAudio)
+        !orchestrator.isDemoPreviewRunning
+            && orchestrator.lifecycleState.isSessionActive
+            && (orchestrator.isMicMuted || orchestrator.isOutputOnlyAudio)
     }
 
     private var isMicActivelyListening: Bool {
@@ -705,7 +707,7 @@ public struct FloatingHUDView: View {
             }
             .buttonStyle(.plain)
             .help(L10n.t("开启实时语音 (⌘D)", "Start voice session (⌘D)"))
-        } else if isMutedWhileConnected && (orchestrator.lifecycleState == .listening || orchestrator.lifecycleState == .guiding) {
+        } else if !orchestrator.isDemoPreviewRunning && isMutedWhileConnected && (orchestrator.lifecycleState == .listening || orchestrator.lifecycleState == .guiding) {
             // Context-aware Unmute button when connected & muted at rest
             Button {
                 handleMicButtonTap()
@@ -855,7 +857,7 @@ public struct FloatingHUDView: View {
 
                 Spacer(minLength: 4)
 
-                if orchestrator.lifecycleState.isSessionActive {
+                if orchestrator.lifecycleState.isSessionActive && !orchestrator.isDemoPreviewRunning {
                     Button {
                         Task { await orchestrator.disconnectSession() }
                     } label: {
@@ -1147,16 +1149,22 @@ public struct FloatingHUDView: View {
                 orchestrator.toggleHUDFold()
             }
 
-            Button(
-                orchestrator.isMicMuted
-                    ? L10n.t("取消静音麦克风", "Unmute Microphone")
-                    : L10n.t("静音麦克风", "Mute Microphone")
-            ) {
-                handleMicButtonTap()
-            }
+            if orchestrator.isDemoPreviewRunning {
+                Button(L10n.t("停止交互演示", "Stop Visual Demo")) {
+                    orchestrator.stopDemoPreview()
+                }
+            } else {
+                Button(
+                    orchestrator.isMicMuted
+                        ? L10n.t("取消静音麦克风", "Unmute Microphone")
+                        : L10n.t("静音麦克风", "Mute Microphone")
+                ) {
+                    handleMicButtonTap()
+                }
 
-            Button(L10n.t("断开实时会话", "Disconnect Session")) {
-                Task { await orchestrator.disconnectSession() }
+                Button(L10n.t("断开实时会话", "Disconnect Session")) {
+                    Task { await orchestrator.disconnectSession() }
+                }
             }
         }
 

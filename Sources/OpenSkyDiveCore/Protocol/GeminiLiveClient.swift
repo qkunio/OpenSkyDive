@@ -20,11 +20,12 @@ public enum GeminiLiveEvent: Sendable {
     case error(String)
 }
 
-public enum GeminiLiveClientError: Error, Sendable, LocalizedError {
+public enum GeminiLiveClientError: Error, Sendable, Equatable, LocalizedError {
     case invalidEndpoint
     case missingAPIKey
     case notConnected
     case setupIncomplete
+    case frameDropped
     case encodingFailed(String)
 
     public var errorDescription: String? {
@@ -33,6 +34,7 @@ public enum GeminiLiveClientError: Error, Sendable, LocalizedError {
         case .missingAPIKey: return L10n.t("请先配置 GEMINI_API_KEY。", "GEMINI_API_KEY is not configured.")
         case .notConnected: return L10n.t("Gemini Live 实时会话尚未连接。", "Gemini Live WebSocket session is not connected.")
         case .setupIncomplete: return L10n.t("Gemini Live 会话仍在初始化中。", "Gemini Live session setup is not complete yet.")
+        case .frameDropped: return L10n.t("由于网络拥塞，较旧的实时媒体帧已自动丢弃。", "Older realtime media frame dropped due to backpressure.")
         case .encodingFailed(let msg): return L10n.t("Gemini Live 消息编码失败：\(msg)", "Failed to encode Gemini Live wire payload: \(msg)")
         }
     }
@@ -72,13 +74,15 @@ public struct BoundedFIFOSendBuffer<Element: Sendable>: Sendable {
     public var isEmpty: Bool { entries.isEmpty }
     public var count: Int { entries.count }
 
-    public mutating func enqueue(_ payload: Element, lane: OutboundFrameLane) {
+    @discardableResult
+    public mutating func enqueue(_ payload: Element, lane: OutboundFrameLane) -> [Entry] {
+        var dropped: [Entry] = []
         switch lane {
         case .audio:
             var audioCount = entries.reduce(0) { $0 + ($1.lane == .audio ? 1 : 0) }
             while audioCount >= maxAudioFrames,
                   let oldestIdx = entries.firstIndex(where: { $0.lane == .audio }) {
-                entries.remove(at: oldestIdx)
+                dropped.append(entries.remove(at: oldestIdx))
                 droppedAudioCount += 1
                 audioCount -= 1
             }
@@ -86,7 +90,7 @@ public struct BoundedFIFOSendBuffer<Element: Sendable>: Sendable {
             var videoCount = entries.reduce(0) { $0 + ($1.lane == .video ? 1 : 0) }
             while videoCount >= maxVideoFrames,
                   let oldestIdx = entries.firstIndex(where: { $0.lane == .video }) {
-                entries.remove(at: oldestIdx)
+                dropped.append(entries.remove(at: oldestIdx))
                 droppedVideoCount += 1
                 videoCount -= 1
             }
@@ -94,6 +98,12 @@ public struct BoundedFIFOSendBuffer<Element: Sendable>: Sendable {
             break
         }
         entries.append(Entry(lane: lane, payload: payload))
+        return dropped
+    }
+
+    public mutating func removeFirst(where predicate: (Entry) -> Bool) -> Entry? {
+        guard let idx = entries.firstIndex(where: predicate) else { return nil }
+        return entries.remove(at: idx)
     }
 
     public mutating func popNext() -> Entry? {
@@ -150,6 +160,7 @@ public actor GeminiLiveClient {
     private static let logger = Logger(subsystem: "dev.openskydive.core", category: "GeminiLiveClient")
 
     private struct QueuedMessage: Sendable {
+        let id: UUID?
         let text: String
         let completion: CheckedContinuation<Void, Error>?
     }
@@ -167,7 +178,7 @@ public actor GeminiLiveClient {
 
     private var sendBuffer = BoundedFIFOSendBuffer<QueuedMessage>()
     private var sendSignalWaiter: CheckedContinuation<Void, Never>?
-    private var setupCompleteWaiters: [CheckedContinuation<Bool, Never>] = []
+    private var setupCompleteWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
     private var didEmitDisconnect: Bool = false
 
     public private(set) var isConnected: Bool = false
@@ -232,7 +243,7 @@ public actor GeminiLiveClient {
         self.isSocketOpen = false
         self.isSetupComplete = false
         self.didEmitDisconnect = false
-        self.sendBuffer.removeAll()
+        self.failAllPendingSends(with: GeminiLiveClientError.notConnected)
 
         wsTask.resume()
 
@@ -250,10 +261,10 @@ public actor GeminiLiveClient {
         return stream
     }
 
-    /// Suspends until `setupComplete` arrives, disconnect occurs, or `timeoutSeconds` elapses.
+    /// Suspends until `setupComplete` arrives, disconnect occurs, the task is cancelled, or `timeoutSeconds` elapses.
     public func waitForSetupComplete(timeoutSeconds: Double = 10.0) async -> Bool {
         if isSetupComplete { return true }
-        if !isConnected { return false }
+        if !isConnected || Task.isCancelled { return false }
 
         let clampedMs = max(100, Int((timeoutSeconds * 1000).rounded()))
         return await withTaskGroup(of: Bool.self) { group in
@@ -266,9 +277,6 @@ public actor GeminiLiveClient {
             }
             let first = await group.next() ?? false
             group.cancelAll()
-            if !first {
-                self.resolveAllSetupWaiters(false)
-            }
             return first
         }
     }
@@ -319,8 +327,7 @@ public actor GeminiLiveClient {
             )
         )
         guard let text = try? encodeMessageText(msg) else { return }
-        sendBuffer.enqueue(QueuedMessage(text: text, completion: nil), lane: .audio)
-        wakeSendDrainLoop()
+        enqueueIntoSendBuffer(QueuedMessage(id: nil, text: text, completion: nil), lane: .audio)
     }
 
     /// Enqueues a JPEG video frame onto the bounded FIFO video lane (non-blocking; drop-oldest on stall).
@@ -332,8 +339,7 @@ public actor GeminiLiveClient {
             )
         )
         guard let text = try? encodeMessageText(msg) else { return }
-        sendBuffer.enqueue(QueuedMessage(text: text, completion: nil), lane: .video)
-        wakeSendDrainLoop()
+        enqueueIntoSendBuffer(QueuedMessage(id: nil, text: text, completion: nil), lane: .video)
     }
 
     public func sendAudioPCM16k(_ pcmData: Data) async throws {
@@ -416,9 +422,24 @@ public actor GeminiLiveClient {
             throw GeminiLiveClientError.setupIncomplete
         }
         let text = try encodeMessageText(message)
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            sendBuffer.enqueue(QueuedMessage(text: text, completion: cont), lane: lane)
-            wakeSendDrainLoop()
+        try Task.checkCancellation()
+        let messageID = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                guard webSocketTask != nil, isConnected else {
+                    cont.resume(throwing: GeminiLiveClientError.notConnected)
+                    return
+                }
+                enqueueIntoSendBuffer(QueuedMessage(id: messageID, text: text, completion: cont), lane: lane)
+            }
+        } onCancel: {
+            Task {
+                await self.cancelPendingSend(id: messageID)
+            }
         }
     }
 
@@ -460,12 +481,32 @@ public actor GeminiLiveClient {
         }
     }
 
+    private func enqueueIntoSendBuffer(_ queued: QueuedMessage, lane: OutboundFrameLane) {
+        let dropped = sendBuffer.enqueue(queued, lane: lane)
+        for evicted in dropped {
+            evicted.payload.completion?.resume(throwing: GeminiLiveClientError.frameDropped)
+        }
+        wakeSendDrainLoop()
+    }
+
+    private func cancelPendingSend(id: UUID) {
+        if let removed = sendBuffer.removeFirst(where: { $0.payload.id == id }) {
+            removed.payload.completion?.resume(throwing: CancellationError())
+        }
+    }
+
     private func waitForSendSignal() async {
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            if !sendBuffer.isEmpty || Task.isCancelled || !isConnected {
-                cont.resume()
-            } else {
-                sendSignalWaiter = cont
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                if !sendBuffer.isEmpty || Task.isCancelled || !isConnected {
+                    cont.resume()
+                } else {
+                    sendSignalWaiter = cont
+                }
+            }
+        } onCancel: {
+            Task {
+                await self.wakeSendDrainLoop()
             }
         }
     }
@@ -485,18 +526,97 @@ public actor GeminiLiveClient {
 
     private func registerSetupWaiter() async -> Bool {
         if isSetupComplete { return true }
-        if !isConnected { return false }
-        return await withCheckedContinuation { cont in
-            setupCompleteWaiters.append(cont)
+        if !isConnected || Task.isCancelled { return false }
+
+        let waiterID = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+                if isSetupComplete {
+                    cont.resume(returning: true)
+                } else if !isConnected || Task.isCancelled {
+                    cont.resume(returning: false)
+                } else {
+                    setupCompleteWaiters[waiterID] = cont
+                }
+            }
+        } onCancel: {
+            Task {
+                await self.cancelSetupWaiter(id: waiterID)
+            }
+        }
+    }
+
+    private func cancelSetupWaiter(id: UUID) {
+        if let waiter = setupCompleteWaiters.removeValue(forKey: id) {
+            waiter.resume(returning: false)
         }
     }
 
     private func resolveAllSetupWaiters(_ value: Bool) {
-        let pending = setupCompleteWaiters
+        let pending = Array(setupCompleteWaiters.values)
         setupCompleteWaiters.removeAll()
         for waiter in pending {
             waiter.resume(returning: value)
         }
+    }
+
+    // MARK: - Internal Deterministic Test Hooks (`@testable import`)
+
+    internal func configureForTesting(
+        isConnected: Bool,
+        isSetupComplete: Bool,
+        maxAudioFrames: Int = 24,
+        maxVideoFrames: Int = 2
+    ) {
+        failAllPendingSends(with: GeminiLiveClientError.notConnected)
+        resolveAllSetupWaiters(false)
+        self.isConnected = isConnected
+        self.isSetupComplete = isSetupComplete
+        self.sendBuffer = BoundedFIFOSendBuffer<QueuedMessage>(
+            maxAudioFrames: maxAudioFrames,
+            maxVideoFrames: maxVideoFrames
+        )
+    }
+
+    internal func simulateSetupCompleteForTesting() {
+        isSetupComplete = true
+        resolveAllSetupWaiters(true)
+    }
+
+    internal func pendingSetupWaiterCountForTesting() -> Int {
+        setupCompleteWaiters.count
+    }
+
+    internal func enqueueTrackedMessageForTesting(text: String, lane: OutboundFrameLane) async throws {
+        guard isConnected else { throw GeminiLiveClientError.notConnected }
+        try Task.checkCancellation()
+        let messageID = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                guard isConnected else {
+                    cont.resume(throwing: GeminiLiveClientError.notConnected)
+                    return
+                }
+                enqueueIntoSendBuffer(QueuedMessage(id: messageID, text: text, completion: cont), lane: lane)
+            }
+        } onCancel: {
+            Task {
+                await self.cancelPendingSend(id: messageID)
+            }
+        }
+    }
+
+    internal func drainAllQueuedForTesting() -> [(OutboundFrameLane, String)] {
+        var popped: [(OutboundFrameLane, String)] = []
+        while let next = sendBuffer.popNext() {
+            popped.append((next.lane, next.payload.text))
+            next.payload.completion?.resume()
+        }
+        return popped
     }
 
     private func handleSocketDidOpen() {

@@ -147,6 +147,7 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
         var toggleModifiers: UInt32 = UInt32(controlKey)
         var voiceKeyCode: UInt32 = UInt32(kVK_ANSI_D)
         var voiceModifiers: UInt32 = UInt32(controlKey | shiftKey)
+        var isShortcutRecordingActive: Bool = false
     }
 
     private struct TapThreadState: @unchecked Sendable {
@@ -230,23 +231,59 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
         }
     }
 
+    public func setShortcutRecordingActive(_ recording: Bool) async {
+        let snapshot = detectorLock.withLock { state -> (UInt32, UInt32, UInt32, UInt32) in
+            state.isShortcutRecordingActive = recording
+            return (state.toggleKeyCode, state.toggleModifiers, state.voiceKeyCode, state.voiceModifiers)
+        }
+        let updatedLabel = await MainActor.run { () -> String? in
+            if recording {
+                if let ref = self.toggleHotKeyRef {
+                    UnregisterEventHotKey(ref)
+                    self.toggleHotKeyRef = nil
+                }
+                if let ref = self.voiceHotKeyRef {
+                    UnregisterEventHotKey(ref)
+                    self.voiceHotKeyRef = nil
+                }
+                return nil
+            } else if self.eventHandlerRef != nil {
+                let label = self.registerToggleHotKey(keyCode: snapshot.0, carbonModifiers: snapshot.1)
+                self.registerVoiceHotKey(keyCode: snapshot.2, carbonModifiers: snapshot.3)
+                return label
+            }
+            return nil
+        }
+        if let updatedLabel {
+            detectorLock.withLock { $0.activeToggleLabel = updatedLabel }
+        }
+    }
+
     public func updateGlobalToggleShortcut(keyCode: UInt32, carbonModifiers: UInt32) async -> String {
-        detectorLock.withLock { state in
+        let isRecording = detectorLock.withLock { state -> Bool in
             state.toggleKeyCode = keyCode
             state.toggleModifiers = carbonModifiers
+            return state.isShortcutRecordingActive
         }
-        let label = await MainActor.run {
-            self.registerToggleHotKey(keyCode: keyCode, carbonModifiers: carbonModifiers)
+        let label: String
+        if isRecording {
+            label = Self.formatCarbonShortcut(keyCode: keyCode, carbonModifiers: carbonModifiers)
+        } else {
+            label = await MainActor.run {
+                self.registerToggleHotKey(keyCode: keyCode, carbonModifiers: carbonModifiers)
+            }
         }
         detectorLock.withLock { $0.activeToggleLabel = label }
         return label
     }
 
     public func updateVoiceToggleShortcut(keyCode: UInt32, carbonModifiers: UInt32) async {
-        detectorLock.withLock { state in
+        let isRecording = detectorLock.withLock { state -> Bool in
             state.voiceKeyCode = keyCode
             state.voiceModifiers = carbonModifiers
+            return state.isShortcutRecordingActive
         }
+        guard !isRecording else { return }
         await MainActor.run {
             self.registerVoiceHotKey(keyCode: keyCode, carbonModifiers: carbonModifiers)
         }
@@ -510,10 +547,22 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
     private func installLocalKeyMonitor() {
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
+
+            // Bypass ALL local shortcut interception while Settings is actively recording a new shortcut!
+            let (isRecording, isCmdDBoundToGlobalToggle) = self.detectorLock.withLock { state in
+                (
+                    state.isShortcutRecordingActive,
+                    state.toggleKeyCode == UInt32(kVK_ANSI_D) && state.toggleModifiers == UInt32(cmdKey)
+                )
+            }
+            if isRecording {
+                return event
+            }
+
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
-            // ⌘D toggles Voice connection whenever OpenSkyDive is active
-            if flags == .command && event.keyCode == UInt16(kVK_ANSI_D) {
+            // ⌘D toggles Voice connection whenever OpenSkyDive is active (unless rebound to global toggle)
+            if !isCmdDBoundToGlobalToggle && flags == .command && event.keyCode == UInt16(kVK_ANSI_D) {
                 let callback = self.detectorLock.withLock { $0.onEvent }
                 callback?(.toggleInputModeHotkey)
                 return nil
@@ -588,6 +637,10 @@ public final class HumanControlService: HumanControlMonitoring, @unchecked Senda
 
             switch type {
             case .keyDown:
+                if state.isShortcutRecordingActive {
+                    detected = nil
+                    break
+                }
                 let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
                 let flags = event.flags
                 let hasModifiers = flags.contains(.maskCommand) || flags.contains(.maskControl) || flags.contains(.maskAlternate)

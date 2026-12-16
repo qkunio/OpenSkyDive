@@ -186,6 +186,7 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
     private struct State: @unchecked Sendable {
         var isRunning = false
         var isCaptureActive = false
+        var hasInputTapInstalled = false
         var isPlaybackActive = false
         var isAECActive = false
         var isOutputOnly = false
@@ -809,6 +810,7 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
                 sampleRateRatio: sampleRateRatio
             )
         }
+        stateLock.withLock { $0.hasInputTapInstalled = true }
 
         engine.prepare()
         try engine.start()
@@ -1018,7 +1020,16 @@ public final class AudioDuplexService: AudioDuplexProviding, @unchecked Sendable
         cancelPreRollDrainLocked()
         playerNode.stop()
         playerNode.reset()
-        engine.inputNode.removeTap(onBus: 0)
+        // Never touch `engine.inputNode` unless capture/tap was actually activated;
+        // accessing `engine.inputNode` lazily initializes the macOS HAL input unit even in output-only mode.
+        let shouldTouchInput = stateLock.withLock { state -> Bool in
+            let active = state.isCaptureActive || state.hasInputTapInstalled
+            state.hasInputTapInstalled = false
+            return active
+        }
+        if shouldTouchInput {
+            engine.inputNode.removeTap(onBus: 0)
+        }
         engine.mainMixerNode.removeTap(onBus: 0)
         if engine.isRunning {
             engine.stop()

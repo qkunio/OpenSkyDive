@@ -11,9 +11,12 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
     public let overlayID: UUID
     private var hostingView: NSHostingView<AnyView>?
     private var isProgrammaticMove: Bool = false
+    private var isResizing: Bool = false
     private var hasUserDragged: Bool = false
     private var lastModelNormalizedOrigin: NormalizedPoint?
     private var lastDisplayID: CGDirectDisplayID = 0
+    private var lastMeasuredContentSize: CGSize?
+    private var deferredResizeTask: Task<Void, Never>?
 
     public init<Content: View>(overlayID: UUID, rootView: Content) {
         self.overlayID = overlayID
@@ -26,6 +29,10 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
         configureWindowProperties()
         delegate = self
         updateContent(rootView)
+    }
+
+    deinit {
+        deferredResizeTask?.cancel()
     }
 
     private func configureWindowProperties() {
@@ -59,14 +66,21 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
     }
 
     public func updateContent<Content: View>(_ view: Content) {
+        lastMeasuredContentSize = nil
         let padded = AnyView(
             view
                 .padding(.horizontal, DesignTokens.Geometry.panelShadowPaddingH)
                 .padding(.vertical, DesignTokens.Geometry.panelShadowPaddingV)
                 .fixedSize()
+                .onGeometryChange(for: CGSize.self) { proxy in
+                    proxy.size
+                } action: { [weak self] _, newSize in
+                    self?.handleMeasuredContentSize(newSize)
+                }
         )
         if let hosting = hostingView {
             hosting.rootView = padded
+            hosting.invalidateIntrinsicContentSize()
         } else {
             let hosting = NSHostingView(rootView: padded)
             hosting.wantsLayer = true
@@ -75,14 +89,76 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
             contentView = hosting
             hostingView = hosting
         }
+        scheduleDeferredRefit()
     }
 
     public func position(at normalizedCenter: NormalizedPoint, displayID: CGDirectDisplayID = CGMainDisplayID()) {
+        let displayChanged = (lastDisplayID != 0 && lastDisplayID != displayID)
+        let modelOriginChanged = (lastModelNormalizedOrigin != nil && lastModelNormalizedOrigin != normalizedCenter)
+        if displayChanged || modelOriginChanged {
+            hasUserDragged = false
+        }
+        lastModelNormalizedOrigin = normalizedCenter
+        lastDisplayID = displayID
+
         guard let hosting = hostingView else { return }
         hosting.layoutSubtreeIfNeeded()
-        let fitting = hosting.fittingSize
-        let w = max(140, ceil(fitting.width))
-        let h = max(84, ceil(fitting.height))
+        let resolvedSize: CGSize
+        if let measured = lastMeasuredContentSize, measured.width > 0, measured.height > 0 {
+            resolvedSize = measured
+        } else {
+            resolvedSize = hosting.fittingSize
+        }
+        applyFrame(for: resolvedSize, normalizedCenter: normalizedCenter, displayID: displayID)
+    }
+
+    private func handleMeasuredContentSize(_ newSize: CGSize) {
+        guard newSize.width > 10, newSize.height > 10 else { return }
+        if let prev = lastMeasuredContentSize,
+           abs(prev.width - newSize.width) < 0.5,
+           abs(prev.height - newSize.height) < 0.5 {
+            return
+        }
+        lastMeasuredContentSize = newSize
+        guard let origin = lastModelNormalizedOrigin else { return }
+        let displayID = lastDisplayID != 0 ? lastDisplayID : CGMainDisplayID()
+        applyFrame(for: newSize, normalizedCenter: origin, displayID: displayID)
+    }
+
+    private func scheduleDeferredRefit() {
+        deferredResizeTask?.cancel()
+        deferredResizeTask = Task<Void, Never> { @MainActor [weak self] in
+            // Allow SwiftUI to commit the updated rootView and complete its geometry pass.
+            await Task.yield()
+            guard let self, !Task.isCancelled, let hosting = self.hostingView,
+                  let origin = self.lastModelNormalizedOrigin else { return }
+            hosting.layoutSubtreeIfNeeded()
+            let fitting = hosting.fittingSize
+            let targetSize: CGSize
+            if let measured = self.lastMeasuredContentSize, measured.width > 10, measured.height > 10 {
+                targetSize = CGSize(
+                    width: max(measured.width, fitting.width),
+                    height: max(measured.height, fitting.height)
+                )
+            } else {
+                targetSize = fitting
+            }
+            let displayID = self.lastDisplayID != 0 ? self.lastDisplayID : CGMainDisplayID()
+            self.applyFrame(for: targetSize, normalizedCenter: origin, displayID: displayID)
+        }
+    }
+
+    private func applyFrame(
+        for contentSize: CGSize,
+        normalizedCenter: NormalizedPoint,
+        displayID: CGDirectDisplayID
+    ) {
+        guard !isResizing else { return }
+        isResizing = true
+        defer { isResizing = false }
+
+        let w = max(140, ceil(contentSize.width))
+        let h = max(84, ceil(contentSize.height))
 
         let screen = SpatialOverlayPanel.screen(for: displayID) ?? NSScreen.main ?? NSScreen.screens.first
         let screenFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -95,14 +171,6 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
         let maxX = max(minX, visible.maxX + padH - margin - w)
         let minY = visible.minY - padV + margin
         let maxY = max(minY, visible.maxY + padV - margin - h)
-
-        let displayChanged = (lastDisplayID != 0 && lastDisplayID != displayID)
-        let modelOriginChanged = (lastModelNormalizedOrigin != nil && lastModelNormalizedOrigin != normalizedCenter)
-        if displayChanged || modelOriginChanged {
-            hasUserDragged = false
-        }
-        lastModelNormalizedOrigin = normalizedCenter
-        lastDisplayID = displayID
 
         let target: NSRect
         if hasUserDragged && isVisible {
@@ -119,7 +187,10 @@ public final class InteractiveOverlayCardPanel: NSPanel, NSWindowDelegate {
             target = NSRect(x: originX, y: originY, width: w, height: h)
         }
 
-        if frame != target {
+        if abs(frame.origin.x - target.origin.x) > 0.5
+            || abs(frame.origin.y - target.origin.y) > 0.5
+            || abs(frame.width - target.width) > 0.5
+            || abs(frame.height - target.height) > 0.5 {
             isProgrammaticMove = true
             setFrame(target, display: true)
             isProgrammaticMove = false
